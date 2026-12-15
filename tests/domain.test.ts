@@ -1,0 +1,68 @@
+import { describe, expect, it } from 'vitest'
+import { applePayload, daysIn, duplicate, energy, localParts, newFood, parseFood, parseHealth, scale, shift, total } from '../src/domain'
+import { csv } from '../src/files'
+
+describe('台灣日期和營養格式', () => {
+  it('跨午夜、跨時區與閏日', () => {
+    expect(localParts(new Date('2026-12-14T15:59:59Z'))).toEqual({date:'2026-12-14',time:'23:59'})
+    expect(localParts(new Date('2026-12-14T16:00:00Z'))).toEqual({date:'2026-12-15',time:'00:00'})
+    expect(parseFood('{"name":"測試飲料","date":"2026-12-14T23:30:00-08:00"}')[0]).toMatchObject({date:'2026-12-15',time:'15:30'})
+    expect(parseFood('{"food":"測試飲料","date":"2026-12-14T12:00:00"}')[0]).toMatchObject({date:'2026-12-14',time:'12:00'})
+    expect(shift('2028-03-01',-1)).toBe('2028-02-29')
+    expect(daysIn({start:'2026-12-30',end:'2027-01-01'})).toHaveLength(3)
+  })
+  it('保留明確日期及未知時間，缺日期才採今日', () => {
+    const [dated,undated] = parseFood('[{"food":"A","date":"2026-12-14"},{"food":"B"}]','2026-12-15')
+    expect(dated).toMatchObject({date:'2026-12-14',time:null})
+    expect(undated).toMatchObject({date:'2026-12-15',time:null})
+    expect(parseFood('{"food":"A","date":"2026-12-14T04:00:00+08:00","time":null}')[0].time).toBeNull()
+  })
+  it('舊版捷徑、Markdown、多筆、別名及明確的零', () => {
+    const text = '~~~'.replaceAll('~',String.fromCharCode(96)) + 'json\n[{"food":"A","calories":103,"protein":0,"fiber":null},{"name":"B"}]\n' + String.fromCharCode(96).repeat(3)
+    const entries = parseFood(text)
+    expect(entries).toHaveLength(2)
+    expect(entries[0]).toMatchObject({food:'A', calories:103, protein:0, fiber:null, carbs:null})
+    expect(entries[1].food).toBe('B')
+  })
+  it('驗證名稱、日期及非負有限數值', () => {
+    for (const raw of ['{}','{"food":"A","calories":"3"}','{"food":"A","fat":-1}','{"food":"A","fat":1e999}','{"food":"A","date":"2026-02-31"}','{"food":"A","time":"24:00"}','[{"food":"A"},{}]','(function(){})()']) expect(() => parseFood(raw)).toThrow()
+  })
+  it('按食用份量換算並保留未知及確定零', () => {
+    const row = {...newFood(),calories:20.6,protein:0}
+    expect(scale(row,120,600)).toMatchObject({calories:103,protein:0,fiber:null})
+    expect(() => scale(row,0,600)).toThrow()
+  })
+  it('當日聚合保留未知和已知零', () => {
+    expect(total([]).calories).toBeNull()
+    expect(total([{calories:103,protein:0},{calories:null},{calories:20}])).toMatchObject({calories:123,protein:0,fiber:null})
+  })
+  it('比較匯入 ID 及完整內容指紋', () => {
+    const [one,two,three] = parseFood('[{"id":"original","food":"A","calories":0},{"food":"a","calories":0},{"food":"A","calories":null}]')
+    expect(duplicate(one,two)).toBe(true)
+    expect(duplicate(one,three)).toBe(false)
+    expect(duplicate(one,{...three,externalId:'original'})).toBe(true)
+  })
+  it('計算 Mifflin–St Jeor 與活動係數', () => {
+    expect(energy(40,'男',175,80,1.2)).toEqual({bmr:1699,tdee:2039})
+    expect(energy(40,'女',175,80,1.2)).toEqual({bmr:1533,tdee:1840})
+    expect(energy(null,'女',175,80,1.2)).toEqual({bmr:null,tdee:null})
+  })
+  it('依捷徑欄位匯出，未知時間需明確指定', () => {
+    const food = {...newFood('2026-12-14'),food:'測試',protein:0}
+    expect(() => applePayload(food)).toThrow()
+    const payload = applePayload(food,'12:00')
+    expect(payload).toMatchObject({date:'2026-12-14T12:00:00+08:00',food:'測試',protein:0,fiber:null,saturated_fat:null})
+    expect(payload).not.toHaveProperty('notes')
+  })
+  it('Apple 健康交換格式驗證日期範圍和數值', () => {
+    const header = {schema_version:1,type:'apple_health_import',timezone:'Asia/Taipei',
+      exported_at:'2026-12-15T09:00:00+08:00',range:{start:'2026-12-14',end:'2026-12-15'}}
+    expect(parseHealth(JSON.stringify({...header,activity_daily:[{date:'2026-12-14',steps:0}]})).activity_daily[0]).toMatchObject({steps:0,resting_energy_kcal:null})
+    expect(() => parseHealth(JSON.stringify({...header,activity_daily:[{date:'2026-12-13',steps:10}]}))).toThrow()
+    expect(() => parseHealth(JSON.stringify({...header,body_measurements:[{date:'2026-12-14',weight_kg:-10}]}))).toThrow()
+  })
+  it('CSV 使用 BOM，處理引號和公式前綴', () => {
+    const result = csv([{food:'  =1+1',note:'A"B',known:0,number:-2}])
+    expect(result).toBe('\uFEFF"food","note","known","number"\r\n"\'  =1+1","A""B","0","-2"')
+  })
+})

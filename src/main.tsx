@@ -1,0 +1,124 @@
+import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { useRegisterSW } from 'virtual:pwa-register/react'
+import { Activity, ArrowDownToLine, ChartNoAxesCombined, CheckCircle2, CircleHelp, HeartPulse, House, Plus, Settings, ShieldCheck, Utensils, X } from 'lucide-react'
+import { db } from './db'
+import { defaults, newFood, today, type Food } from './domain'
+import { duplicateFood, FoodDetails, FoodEditor, FoodImport, FoodLibrary } from './food'
+import { Dashboard, History } from './overview'
+import { Modal } from './ui'
+import './styles.css'
+
+const Trends = lazy(async () => ({default:(await import('./trends')).Trends}))
+const Health = lazy(async () => ({default:(await import('./health')).Health}))
+const SettingsPage = lazy(async () => ({default:(await import('./settings')).SettingsPage}))
+
+const pages = [
+  {key:'home', label:'首頁', icon:House}, {key:'history', label:'飲食紀錄', icon:Utensils},
+  {key:'trends', label:'趨勢分析', icon:ChartNoAxesCombined}, {key:'health', label:'健康數據', icon:HeartPulse},
+  {key:'settings', label:'設定', icon:Settings},
+] as const
+function currentPage() {
+  const key = location.hash.slice(1)
+  return pages.some(page => page.key === key) ? key : 'home'
+}
+type Overlay = {kind:'editor', food:Food, persisted?:boolean}|{kind:'details',food:Food}|
+  {kind:'library', initial?:Food}|{kind:'import'}
+function App() {
+  const [page,setPage] = useState(currentPage)
+  const [date,setDate] = useState(today)
+  const [overlay,setOverlay] = useState<Overlay>()
+  const [message,setMessage] = useState('')
+  const [backupDismissed,setBackupDismissed] = useState(false)
+  const [install,setInstall] = useState<Event & {prompt:()=>Promise<void>} | null>(null)
+  const [help,setHelp] = useState(false)
+  const settings = useLiveQuery(() => db.userSettings.get('settings'),[]) ?? defaults
+  const foods = useLiveQuery(() => db.foodEntries.toArray(),[],[])
+  const { needRefresh:[needRefresh,setNeedRefresh], offlineReady:[offlineReady,setOfflineReady], updateServiceWorker } = useRegisterSW()
+  const backupDue = settings.backupAt ? Date.now() - Date.parse(settings.backupAt) >= settings.backupDays * 86400000 : foods.length > 0
+  const meal = settings.meals.find(m => !m.hidden && m.name === '午餐')?.name ?? settings.meals.find(m => !m.hidden)?.name ?? '午餐'
+  const close = () => setOverlay(undefined)
+  const add = () => setOverlay({kind:'editor',food:newFood(date,meal)})
+  const open = (food:Food) => setOverlay({kind:'details',food})
+  const ingest = () => setOverlay({kind:'import'})
+  const library = () => setOverlay({kind:'library'})
+  useEffect(() => {
+    const hash = () => {setPage(currentPage());setOverlay(undefined);window.scrollTo(0,0)}
+    const prompt = (event:Event) => {event.preventDefault();setInstall(event as typeof install)}
+    const installed = () => setInstall(null)
+    let knownToday = today()
+    const updateDate = () => {
+      const next = today()
+      if (next !== knownToday) {setDate(value => value === knownToday ? next : value);knownToday = next}
+    }
+    const timer = window.setInterval(updateDate,30000)
+    window.addEventListener('hashchange',hash)
+    window.addEventListener('beforeinstallprompt',prompt)
+    window.addEventListener('appinstalled',installed)
+    document.addEventListener('visibilitychange',updateDate)
+    return () => {
+      window.clearInterval(timer);window.removeEventListener('hashchange',hash)
+      window.removeEventListener('beforeinstallprompt',prompt);window.removeEventListener('appinstalled',installed)
+      document.removeEventListener('visibilitychange',updateDate)
+    }
+  },[])
+  useEffect(() => {document.documentElement.dataset.theme = settings.theme},[settings.theme])
+  useEffect(() => {
+    if (!message) return
+    const timer = window.setTimeout(() => setMessage(''),3800)
+    return () => window.clearTimeout(timer)
+  },[message])
+  const navigate = (key:string) => {location.hash = key}
+  const nav = <>{pages.map(({key,label,icon:Icon}) => <a key={key} href={'#'+key} aria-current={page === key ? 'page' : undefined}><Icon size={21}/><span>{label}</span></a>)}</>
+  return <div className="app-shell">
+    <aside className="sidebar">
+      <a href="#home" className="brand"><span className="brand-icon"><Activity size={23}/></span><span><strong>AI 飲食管理</strong><small>AI Nutrition Tracker</small></span></a>
+      <nav className="desktop-nav" aria-label="主要導覽">{nav}</nav>
+      <div className="sidebar-foot">
+        {install && <button className="button" onClick={() => {void install.prompt();setInstall(null)}}><ArrowDownToLine size={17}/>安裝 App</button>}
+        <button className="help-link" onClick={() => setHelp(true)}><CircleHelp size={17}/>安裝與使用</button>
+        <div className="private-status"><ShieldCheck size={17}/><span>僅儲存在此裝置</span></div>
+      </div>
+    </aside>
+    <div className="mobile-brand"><a href="#home" className="brand"><span className="brand-icon"><Activity size={19}/></span><strong>AI 飲食管理</strong></a><button className="icon-button" aria-label="安裝與使用" onClick={() => setHelp(true)}><CircleHelp size={20}/></button></div>
+    <main id="main">
+      {needRefresh && <div className="update-banner"><span>有新版本可使用。儲存目前的編輯後再更新。</span><button className="button primary" disabled={!!overlay} onClick={() => void updateServiceWorker(true)}>更新並重新載入</button><button className="icon-button" aria-label="稍後更新" onClick={() => setNeedRefresh(false)}><X size={18}/></button></div>}
+      {offlineReady && <div className="update-banner"><CheckCircle2 size={18}/><span>離線資源已快取。</span><button className="icon-button" aria-label="關閉離線通知" onClick={() => setOfflineReady(false)}><X size={18}/></button></div>}
+      {backupDue && !backupDismissed && <div className="backup-banner"><span>已到備份提醒時間。</span><a href="#settings">前往設定</a><button className="icon-button" aria-label="關閉備份提醒" onClick={() => setBackupDismissed(true)}><X size={16}/></button></div>}
+      {page === 'home' && <Dashboard {...{date,settings,foods,add,ingest,library,open,navigate}} change={setDate}/>}
+      {page === 'history' && <History {...{date,foods,settings,open,add}} change={setDate}/>}
+      <Suspense fallback={<p role="status" className="muted">載入頁面中</p>}>
+        {page === 'trends' && <Trends {...{foods,settings}}/>}
+        {page === 'health' && <Health {...{foods,settings}} notify={setMessage}/>}
+        {page === 'settings' && <SettingsPage settings={settings} notify={setMessage}/>}
+      </Suspense>
+    </main>
+    <nav className="mobile-nav" aria-label="底部導覽">{nav}</nav>
+    {page === 'home' && <button className="mobile-add" aria-label="快速新增飲食" onClick={add}><Plus size={25}/></button>}
+    {overlay?.kind === 'editor' && <FoodEditor key={overlay.food.id} initial={overlay.food} persisted={overlay.persisted} settings={settings} close={close} notify={setMessage}/>}
+    {overlay?.kind === 'details' && <FoodDetails food={overlay.food} settings={settings} close={close} notify={setMessage}
+      edit={() => setOverlay({kind:'editor',food:overlay.food,persisted:true})}
+      copy={() => setOverlay({kind:'editor',food:duplicateFood(overlay.food)})}
+      favorite={() => setOverlay({kind:'library',initial:overlay.food})}/>}
+    {overlay?.kind === 'library' && <FoodLibrary initial={overlay.initial} date={today()} close={close} choose={food => setOverlay({kind:'editor',food})} notify={setMessage}/>}
+    {overlay?.kind === 'import' && <FoodImport settings={settings} close={close} notify={setMessage}/>}
+    {help && <Modal title="安裝與使用" close={() => setHelp(false)}>
+      <div className="stack"><h3>iPhone 與 iPad</h3><p>用 Safari 開啟 HTTPS 網址，點選分享，再點選「加入主畫面」。</p>
+        <h3>Android 與 Windows</h3><p>在支援 PWA 的瀏覽器，從瀏覽器選單選擇安裝 App 或加入主畫面。</p>
+        {install && <button className="button primary" onClick={() => { void install.prompt();setInstall(null) }}>安裝 App</button>}
+        <h3>離線與備份</h3><p>正式版首次開啟並快取完成後即可離線使用。資料依裝置、瀏覽器和網站來源保存，換裝置可用備份還原。</p>
+        <button className="button" onClick={() => {setHelp(false);navigate('settings')}}>前往設定</button>
+      </div>
+    </Modal>}
+    {message && <div className="toast" role="status"><CheckCircle2 size={17}/>{message}</div>}
+  </div>
+}
+class AppError extends Component<{children:ReactNode},{error:boolean}> {
+  state = { error:false }
+  static getDerivedStateFromError() { return {error:true} }
+  render() {
+    return this.state.error ? <main className="fatal"><h1>無法開啟 AI 飲食管理</h1><p>請確認瀏覽器允許此網站使用本機儲存，再重新載入。</p><button className="button primary" onClick={() => location.reload()}>重新載入</button></main> : this.props.children
+  }
+}
+createRoot(document.getElementById('root')!).render(<AppError><App/></AppError>)

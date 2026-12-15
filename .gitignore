@@ -1,0 +1,16 @@
+node_modules/
+dist/
+work/
+outputs/
+.env*
+*.local
+private/
+backups/
+photos/
+health-data/
+*.backup.json
+ai-nutrition-*.json
+ai-nutrition-*.csv
+ai-nutrition-*.txt
+playwright-report/
+test-results/

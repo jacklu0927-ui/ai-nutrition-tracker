@@ -1,0 +1,8 @@
+{
+  "name": "ai-nutrition-tracker", "private": true, "version": "1.0.0", "type": "module",
+  "engines": {"node": "^22.12.0 || ^24.0.0"},
+  "scripts": {"dev":"vite","build":"tsc --noEmit && vite build","preview":"vite preview","test":"vitest run","test:e2e":"playwright test","typecheck":"tsc --noEmit"},
+  "dependencies": {"@tailwindcss/vite":"4.1.18","dexie":"4.2.1","dexie-react-hooks":"4.2.0","lucide-react":"0.562.0","react":"19.2.3","react-dom":"19.2.3","recharts":"3.6.0","tailwindcss":"4.1.18","zod":"4.6.7"},
+  "devDependencies": {"@playwright/test":"1.66.0","@types/node":"24.10.4","@types/react":"19.2.7","@types/react-dom":"19.2.3","@vitejs/plugin-react":"5.1.2","fake-indexeddb":"6.2.5","typescript":"5.9.3","vite":"7.3.8","vite-plugin-pwa":"2.0.0","vitest":"4.1.12"},
+  "overrides": {"workbox-build":{"glob":"15.0.5"}}
+}
