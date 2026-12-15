@@ -4,7 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import { Activity, ArrowDownToLine, ChartNoAxesCombined, CheckCircle2, CircleHelp, HeartPulse, House, Plus, Settings, ShieldCheck, Utensils, X } from 'lucide-react'
 import { db } from './db'
-import { defaults, newFood, today, type Food } from './domain'
+import { defaults, localParts, newFood, today, type Food } from './domain'
 import { duplicateFood, FoodDetails, FoodEditor, FoodImport, FoodLibrary } from './food'
 import { Dashboard, History } from './overview'
 import { Modal } from './ui'
@@ -20,13 +20,14 @@ const pages = [
   {key:'settings', label:'設定', icon:Settings},
 ] as const
 function currentPage() {
-  const key = location.hash.slice(1)
+  const key = location.hash.slice(1).split('/')[0]
   return pages.some(page => page.key === key) ? key : 'home'
 }
 type Overlay = {kind:'editor', food:Food, persisted?:boolean}|{kind:'details',food:Food}|
   {kind:'library', initial?:Food}|{kind:'import'}
 function App() {
   const [page,setPage] = useState(currentPage)
+  const [route,setRoute] = useState(() => location.hash)
   const [date,setDate] = useState(today)
   const [overlay,setOverlay] = useState<Overlay>()
   const [message,setMessage] = useState('')
@@ -37,14 +38,16 @@ function App() {
   const foods = useLiveQuery(() => db.foodEntries.toArray(),[],[])
   const { needRefresh:[needRefresh,setNeedRefresh], offlineReady:[offlineReady,setOfflineReady], updateServiceWorker } = useRegisterSW()
   const backupDue = settings.backupAt ? Date.now() - Date.parse(settings.backupAt) >= settings.backupDays * 86400000 : foods.length > 0
-  const meal = settings.meals.find(m => !m.hidden && m.name === '午餐')?.name ?? settings.meals.find(m => !m.hidden)?.name ?? '午餐'
+  const hour = Number(localParts().time.slice(0,2))
+  const preferredMeal = hour < 11 ? '早餐' : hour < 14 ? '午餐' : hour < 17 ? '點心' : hour < 22 ? '晚餐' : '宵夜'
+  const meal = settings.meals.find(m => !m.hidden && m.name === preferredMeal)?.name ?? settings.meals.find(m => !m.hidden)?.name ?? '午餐'
   const close = () => setOverlay(undefined)
   const add = () => setOverlay({kind:'editor',food:newFood(date,meal)})
   const open = (food:Food) => setOverlay({kind:'details',food})
   const ingest = () => setOverlay({kind:'import'})
   const library = () => setOverlay({kind:'library'})
   useEffect(() => {
-    const hash = () => {setPage(currentPage());setOverlay(undefined);window.scrollTo(0,0)}
+    const hash = () => {setPage(currentPage());setRoute(location.hash);setOverlay(undefined);window.scrollTo(0,0)}
     const prompt = (event:Event) => {event.preventDefault();setInstall(event as typeof install)}
     const installed = () => setInstall(null)
     let knownToday = today()
@@ -90,8 +93,8 @@ function App() {
       {page === 'history' && <History {...{date,foods,settings,open,add}} change={setDate}/>}
       <Suspense fallback={<p role="status" className="muted">載入頁面中</p>}>
         {page === 'trends' && <Trends {...{foods,settings}}/>}
-        {page === 'health' && <Health {...{foods,settings}} notify={setMessage}/>}
-        {page === 'settings' && <SettingsPage settings={settings} notify={setMessage}/>}
+        {page === 'health' && <Health key={route} {...{foods,settings}} notify={setMessage}/>}
+        {page === 'settings' && <SettingsPage key={route} settings={settings} notify={setMessage}/>}
       </Suspense>
     </main>
     <nav className="mobile-nav" aria-label="底部導覽">{nav}</nav>

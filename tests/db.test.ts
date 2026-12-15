@@ -86,14 +86,14 @@ it('完整照片備份、輕量、合併、覆蓋與驗證失敗回滾', async (
   await expect(restoreBackup(JSON.stringify(invalid),'replace',db)).rejects.toThrow()
   expect(await db.foodEntries.count()).toBe(1)
 })
-it('v1 到 v2 migration 保留飲食、舊匯出確認及照片索引', async () => {
+it('v1 到 v3 migration 保留飲食、舊匯出確認及照片索引', async () => {
   const legacy = new Dexie(db.name)
   legacy.version(1).stores({foodEntries:'id,date,meal,source,exportState,photoId'})
   await legacy.open()
   const row = {...newFood(),food:'舊資料',exportState:states[3]}
-  const {externalId: _legacyId,exportedBefore: _legacyExport,...old} = row
+  const {externalId: _legacyId,exportedBefore: _legacyExport,trans_fat: _legacyFat,...old} = row
   await legacy.table('foodEntries').add(old)
   legacy.close()
   await db.open()
-  expect(await db.foodEntries.get(row.id)).toMatchObject({food:'舊資料',externalId:null,exportedBefore:true,exportState:states[3]})
+  expect(await db.foodEntries.get(row.id)).toMatchObject({food:'舊資料',externalId:null,exportedBefore:true,trans_fat:null,exportState:states[3]})
 })

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Activity } from 'lucide-react'
 import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { activityLabels, bodyLabels, daysIn, fmt, keys, names, recent, total, unitOf,
+import { activityLabels, appleKeys, nutrientColor, displayUnit, bodyLabels, daysIn, fmt, keys, names, recent, total, unitOf,
   type Food, type Nutrient, type Range, type Settings,
 } from './domain'
 import { db, selectDaily } from './db'
@@ -21,7 +21,7 @@ export function Trends({foods,settings}: {foods:Food[],settings:Settings}) {
     body: await db.bodyMeasurements.toArray(), apple: await db.healthNutritionDaily.toArray(), activity: await db.healthActivityDaily.toArray(),
     marked: await db.dailyStatuses.toArray(),
   }), [])
-  const metrics = mode === 'body' ? chartBody : mode === 'activity' ? chartActivity : keys
+  const metrics = mode === 'body' ? chartBody : mode === 'activity' ? chartActivity : mode === 'apple' ? appleKeys : keys
   const display = {...names,...bodyLabels,...activityLabels}
   const data = useMemo(() => {
     try { return daysIn(range).map(date => {
@@ -29,7 +29,7 @@ export function Trends({foods,settings}: {foods:Food[],settings:Settings}) {
       let detail = ''
       if (mode === 'local' && (!completed || rows?.marked.some(r => r.date === date && r.completed))) value = total(foods.filter(f => f.date === date))[metric as Nutrient]
       if (mode === 'apple') {
-        const key = metric as Nutrient
+        const key = metric as typeof appleKeys[number]
         const row = selectDaily(rows?.apple ?? [], [key], date, source)[key]
         value = row?.[key] ?? null
         detail = row?.source ?? ''
@@ -68,15 +68,15 @@ export function Trends({foods,settings}: {foods:Food[],settings:Settings}) {
         {(mode === 'apple' || mode === 'activity') && <Field label="指定健康來源"><select value={source} onChange={e => setSource(e.target.value)}><option value="">採用可用的最佳快照</option>{sources.map(s => <option key={s}>{s}</option>)}</select></Field>}
       </section>
       <section className="panel stack"><div className="between wrap"><h2>{display[metric]}</h2><span className="pill">統計 {values.length} 天</span></div>
-        <div className="trend-stat"><small>每日平均</small><strong>{fmt(average)}</strong>{keys.includes(metric as Nutrient) && <span>{unitOf(metric as Nutrient)}</span>}</div>
+        <div className="trend-stat"><small>每日平均</small><strong>{fmt(average)}</strong>{keys.includes(metric as Nutrient) && <span>{displayUnit(metric as Nutrient)}</span>}</div>
         {!data ? <Notice>請選擇有效日期，範圍上限為 3,660 天。</Notice> : values.length ? <>
           <div className="chart-frame" aria-label="趨勢圖表">
             <ResponsiveContainer width="100%" height="100%"><AreaChart data={data} margin={{top:12,right:14,bottom:4,left:-14}}>
-              <defs><linearGradient id="chart-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#28a77a" stopOpacity={0.35}/><stop offset="100%" stopColor="#28a77a" stopOpacity={0.02}/></linearGradient></defs>
+              <defs><linearGradient id="chart-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={keys.includes(metric as Nutrient) ? nutrientColor(metric as Nutrient) : "#598676"} stopOpacity={0.35}/><stop offset="100%" stopColor={keys.includes(metric as Nutrient) ? nutrientColor(metric as Nutrient) : "#598676"} stopOpacity={0.02}/></linearGradient></defs>
               <CartesianGrid vertical={false} stroke="var(--line)"/><XAxis dataKey="day" minTickGap={24} tick={{fill:'var(--muted)',fontSize:11}}/><YAxis tick={{fill:'var(--muted)',fontSize:11}} domain={[0,'auto']}/>
               <Tooltip contentStyle={{background:'var(--panel)', border:'1px solid var(--line)',color:'var(--text)'}} formatter={v => [fmt(Number(v)),display[metric]]}/>
               {goal != null && <ReferenceLine y={goal} stroke="#bd7627" strokeDasharray="4 4" ifOverflow="extendDomain"/>}
-              <Area type="linear" dataKey="value" stroke="#2b9e77" fill="url(#chart-fill)" strokeWidth={2} connectNulls={false} dot={values.length < 33} isAnimationActive={false}/>
+              <Area type="linear" dataKey="value" stroke={keys.includes(metric as Nutrient) ? nutrientColor(metric as Nutrient) : "#598676"} fill="url(#chart-fill)" strokeWidth={2} connectNulls={false} dot={values.length < 33} isAnimationActive={false}/>
             </AreaChart></ResponsiveContainer>
           </div>
           <details><summary>查看逐日數值</summary><div className="table-wrap"><table><thead><tr><th>日期</th><th>數值</th><th>來源</th></tr></thead><tbody>{data.map(r => <tr key={r.date}><td>{r.date}</td><td>{fmt(r.value)}</td><td>{r.detail || '—'}</td></tr>)}</tbody></table></div></details>

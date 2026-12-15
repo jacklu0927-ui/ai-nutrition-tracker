@@ -2,16 +2,16 @@ import { useEffect, useRef, useState, type ReactNode, type FormEvent } from 'rea
 import { useLiveQuery } from 'dexie-react-hooks'
 import { CalendarDays, Camera, ChevronLeft, ChevronRight, ClipboardPaste, FileJson, ImagePlus, X } from 'lucide-react'
 import { db } from './db'
-import { errorText, keys, names, num, recent, shift, today, unitOf, type Nutrition, type Range } from './domain'
+import { errorText, keys, names, num, recent, shift, today, displayUnit, technicalDetails, type Nutrition, type Range } from './domain'
 import { clipboardRead, compress, readFile } from './files'
 
 export const dateLabel = (s: string) => s.replaceAll('-', '/')
 export type Notify = (message: string) => void
-export function Modal({title, close, children}: {title: string, close: () => void, children: ReactNode}) {
+export function Modal({title, close, children, editor, submitId, saving}: {title: string, close: () => void, children: ReactNode, editor?:boolean, submitId?:string, saving?:boolean}) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { ref.current?.showModal() }, [])
-  return <dialog ref={ref} className="dialog" onCancel={e => { e.preventDefault(); close() }} aria-label={title}>
-    <header className="dialog-header"><h2>{title}</h2><button type="button" aria-label="關閉" className="icon-button" onClick={close}><X size={21}/></button></header>
+  return <dialog ref={ref} className={editor ? "dialog editor-dialog" : "dialog"} onCancel={e => { e.preventDefault(); close() }} aria-label={title}>
+    <header className="dialog-header">{editor && <button type="button" className="button plain" onClick={close}>取消</button>}<h2>{title}</h2>{editor ? <button type="submit" form={submitId} disabled={saving} className="button plain" aria-label="儲存飲食">{saving ? "儲存中" : "儲存"}</button> : <button type="button" aria-label="關閉" className="icon-button" onClick={close}><X size={21}/></button>}</header>
     <div className="dialog-content">{children}</div>
   </dialog>
 }
@@ -22,16 +22,16 @@ export function NumberField({label, value, change, positive = false}: {label:str
   return <Field label={label}><input type="number" inputMode="decimal" step="any" min={positive ? '0.000001' : '0'} placeholder="未填寫" value={value ?? ''} onChange={e => change(num(e.target.value))}/></Field>
 }
 export function NutrientFields({value, change}: {value: Nutrition, change:(v:Partial<Nutrition>)=>void}) {
-  return <div className="form-grid">{keys.map(key => <NumberField key={key} label={names[key] + '（' + unitOf(key) + '）'} value={value[key]} change={n => change({[key]: n})}/>)}</div>
+  return <div className="nutrient-inputs">{keys.map(key => <NumberField key={key} label={names[key] + '（' + displayUnit(key) + '）'} value={value[key]} change={n => change({[key]: n})}/>)}</div>
 }
 export function Empty({icon, title, children}: {icon:ReactNode, title:string, children?:ReactNode}) {
   return <div className="empty"><div className="empty-icon">{icon}</div><strong>{title}</strong>{children && <div className="muted">{children}</div>}</div>
 }
 export function Notice({children}: {children:ReactNode}) { return <p className="notice">{children}</p> }
-export function DateSwitch({date, change}: {date:string, change:(s:string)=>void}) {
-  return <div className="date-switch">
+export function DateSwitch({date, change, centered = false}: {date:string, change:(s:string)=>void, centered?:boolean}) {
+  return <div className={centered ? "date-switch date-centered" : "date-switch"}>
     <button type="button" className="icon-button" aria-label="前一天" onClick={() => change(shift(date, -1))}><ChevronLeft size={19}/></button>
-    <label className="date-picker"><CalendarDays size={16}/><span>{dateLabel(date)}</span><input type="date" aria-label="選擇日期" value={date} onClick={e => {try { e.currentTarget.showPicker?.() } catch { /* native fallback */ }}} onChange={e => e.target.value && change(e.target.value)}/></label>
+    <label className="date-picker"><CalendarDays size={16}/><span>{centered ? <>{date === today() ? "今天，" : date === shift(today(),-1) ? "昨天，" : ""}{Number(date.slice(5,7))}月{Number(date.slice(8))}日<small>{new Intl.DateTimeFormat("zh-TW",{weekday:"long",timeZone:"Asia/Taipei"}).format(new Date(date+"T12:00:00+08:00"))}</small></> : dateLabel(date)}</span><input type="date" aria-label="選擇日期" value={date} onClick={e => {try { e.currentTarget.showPicker?.() } catch { /* native fallback */ }}} onChange={e => e.target.value && change(e.target.value)}/></label>
     <button type="button" className="icon-button" aria-label="後一天" onClick={() => change(shift(date, 1))}><ChevronRight size={19}/></button>
     {date !== today() && <button type="button" className="button compact" onClick={() => change(today())}>今天</button>}
   </div>
@@ -63,7 +63,7 @@ export function JsonInput({value, change, error, run}: {value:string, change:(s:
     <button type="button" className="button primary" onClick={run}>預覽匯入</button>
   </>
 }
-export function Warning({message}: {message:string}) { return message ? <p role="alert" className="warning">{message}</p> : null }
+export function Warning({message}: {message:string}) { return message ? <p role="alert" className="warning">{message}{technicalDetails(message) && <span className="warning-details"><button type="button" className="button plain" onClick={e => {const detail=e.currentTarget.nextElementSibling;if (detail instanceof HTMLElement) detail.hidden = !detail.hidden}}>技術詳細資訊</button><code hidden>{technicalDetails(message)}</code></span>}</p> : null }
 export function useSubmit(onSubmit: () => Promise<void>) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)

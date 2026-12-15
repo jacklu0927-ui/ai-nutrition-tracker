@@ -220,3 +220,54 @@ summary {min-height:44px;padding:10px 0;font-weight:680}
   .health-tile {min-height:72px}
   .energy-card {min-height:253px}
 }
+
+/* Compact, platform-style grouped layouts. */
+:root { --bg:#f2f2f7; --panel:#fff; --soft:#f6f6f8; --text:#1c1c1e; --muted:#60606a; --line:#e4e4e9; }
+:root[data-theme="dark"] { --bg:#121214; --panel:#1c1c20; --soft:#26262b; --text:#f5f5f7; --muted:#b0b0b8; --line:#34343a; --selected:#253a31; }
+@media(prefers-color-scheme:dark) {
+  :root:not([data-theme="light"]):not([data-theme="dark"]) { --bg:#121214; --panel:#1c1c20; --soft:#26262b; --text:#f5f5f7; --muted:#b0b0b8; --line:#34343a; --selected:#253a31; }
+}
+h1 {font-size:clamp(1.42rem,3.4vw,1.85rem)}
+.mobile-brand {display:none}
+main {padding-top:calc(16px + env(safe-area-inset-top))}
+.page-heading {margin-bottom:14px}
+.page-heading .section-tag,.page-heading > div > p {display:none}
+.overview-heading {margin-bottom:14px}
+.overview-heading h1 {margin-bottom:6px}
+.date-centered {display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:6px;align-items:center}
+.date-centered .date-picker {background:none;border:0;font-size:1.04rem;font-weight:700}
+.date-centered .date-picker small {display:block;text-align:center;color:var(--muted);font-size:.72rem;font-weight:500}
+.date-centered .compact {grid-column:2;justify-self:center}
+.overview-nutrients .between {gap:7px}
+.macro-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.macro-tile {display:grid;gap:5px;min-width:0;padding:12px;border-radius:11px;background:color-mix(in srgb,var(--nutrient) 9%,var(--soft));border-top:3px solid var(--nutrient);overflow-wrap:anywhere}
+.macro-tile > span {font-size:.8rem;font-weight:700}
+.macro-tile strong {font-size:1.28rem;font-variant-numeric:tabular-nums}
+.macro-tile small,.nutrient-line small {font-size:.73rem;color:var(--muted)}
+.macro-tile progress {width:100%;height:6px;accent-color:var(--nutrient)}
+.macro-tile .limit-warning {color:var(--danger);font-weight:750}
+.nutrient-line {padding:8px 0;border-top:1px solid var(--line);font-size:.84rem}
+.nutrient-line dt {padding-left:7px;border-left:3px solid}
+.quick-panel .quick-link {min-height:48px;padding:4px;text-align:left;justify-content:space-between}
+.quick-panel .quick-link > strong {flex:1}
+.quick-panel .quick-link:active, .food-row:active, .button:active {background:var(--selected);transition:background .14s ease}
+.mobile-add {right:max(15px,env(safe-area-inset-right));bottom:calc(69px + env(safe-area-inset-bottom))}
+@media(max-width:699px) {main:has(.mobile-add), .app-shell:has(.mobile-add) main {padding-bottom:calc(140px + env(safe-area-inset-bottom))}}
+.field input[type="date"], .field input[type="time"], .field select {display:block;min-inline-size:0;inline-size:100%;max-inline-size:100%;box-sizing:border-box}
+.field input::-webkit-date-and-time-value {text-align:left;min-width:0}
+.nutrient-inputs {display:grid}
+.nutrient-inputs .field {display:grid;grid-template-columns:minmax(0,1fr) minmax(6.2rem,40%);align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)}
+.nutrient-inputs input {text-align:right}
+.editor-dialog .dialog-header {display:grid;grid-template-columns:minmax(44px,1fr) auto minmax(44px,1fr);text-align:center}
+.editor-dialog .dialog-header .button:first-child {justify-self:start}
+.editor-dialog .dialog-header .button:last-child {justify-self:end}
+@media(max-width:600px) {
+  .editor-dialog {width:100%;height:100dvh;max-height:100dvh;max-width:100%;border:0;border-radius:0;overscroll-behavior:contain}
+  .editor-dialog .dialog-header {padding-top:calc(7px + env(safe-area-inset-top));padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))}
+  .editor-dialog .dialog-content {padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+  .editor-dialog input,.editor-dialog textarea,.editor-dialog select {scroll-margin-top:calc(68px + env(safe-area-inset-top));scroll-margin-bottom:24px}
+}
+@media(max-width:385px) {
+  .range-picker > .form-grid {grid-template-columns:minmax(0,1fr)}
+}
+@media(min-width:1024px) { main {padding-top:26px} }

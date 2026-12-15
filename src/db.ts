@@ -1,7 +1,7 @@
 import Dexie, { type Table } from 'dexie'
 import { z } from 'zod'
 import {
-  activityKeys, activityRow, bodySchema, dbPhotoSchema, defaults, duplicate, foodSchema, id, keys, labSchema,
+  activityKeys, activityRow, bodySchema, dbPhotoSchema, defaults, duplicate, foodSchema, id, appleKeys, labSchema,
   now, rangeSchema, readJson, sampleSchema, settingsSchema, stamp, states, statusSchema, templateSchema, nutritionRow,
   type Body, type Food, type HealthImport, type Lab, type Settings, type Template, type Range,
 } from './domain'
@@ -25,7 +25,7 @@ const baseStores = {
   healthSamples: 'id,date,metric,source', healthImportHistory: 'id,at', healthExportHistory: 'id,foodId,at',
   dailyStatuses: 'date', userSettings: 'id', photos: 'id', importHistory: 'id,at',
 }
-export const DB_VERSION = 2
+export const DB_VERSION = 3
 export class NutritionDB extends Dexie {
   foodEntries!: Table<Food, string>
   foodTemplates!: Table<Template, string>
@@ -44,10 +44,18 @@ export class NutritionDB extends Dexie {
   constructor(name = 'ai-nutrition-tracker') {
     super(name)
     this.version(1).stores(baseStores)
-    this.version(DB_VERSION).stores({ foodEntries: baseStores.foodEntries + ',externalId,updatedAt' }).upgrade(async tx => {
+    this.version(2).stores({ foodEntries: baseStores.foodEntries + ',externalId,updatedAt' }).upgrade(async tx => {
       await tx.table('foodEntries').toCollection().modify(food => {
         food.externalId ??= null
         food.exportedBefore ??= food.exportState === states[3]
+      })
+    })
+    this.version(DB_VERSION).stores({}).upgrade(async tx => {
+      await tx.table('foodEntries').toCollection().modify(row => {row.trans_fat ??= null})
+      await tx.table('foodTemplates').toCollection().modify(row => {row.trans_fat ??= null})
+      await tx.table('userSettings').toCollection().modify(row => {
+        if (row.goals) row.goals.trans_fat ??= null
+        row.addedSugar ??= null
       })
     })
   }
@@ -128,7 +136,7 @@ export async function importHealth(batch: HealthImport, database = db) {
     database.healthSamples, database.healthImportHistory,
   ], async () => {
     for (const row of batch.nutrition_daily) {
-      await upsertSnapshot(database.healthNutritionDaily, row, keys, {exportedAt, range})
+      await upsertSnapshot(database.healthNutritionDaily, row, appleKeys, {exportedAt, range})
     }
     for (const row of batch.activity_daily) {
       await upsertSnapshot(database.healthActivityDaily, row, activityKeys, {exportedAt, range})

@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Bookmark, Clipboard, Copy, ExternalLink, Pencil, Trash2, Utensils } from 'lucide-react'
 import {
-  applePayload, duplicate, empty, errorText, fmt, foodSchema, id, names, newFood, now,
-  nutrition, parseFood, scale, shortcut, sources, states, templateSchema, today, unitOf,
+  applePayload, unitLabel, duplicate, empty, errorText, fmt, foodSchema, id, names, newFood, now,
+  nutrition, parseFood, scale, shortcut, sources, states, templateSchema, today, displayUnit,
   type Food, type Settings, type Template,
 } from './domain'
 import { db, deleteWithPhoto, recordExport, saveFoodBatch, saveWithPhoto } from './db'
@@ -22,8 +22,10 @@ export function FoodEditor({initial, settings, close, notify, persisted = false}
     notify(persisted ? '飲食紀錄已更新' : '飲食紀錄已儲存')
     close()
   })
-  return <Modal title={persisted ? '編輯飲食' : '新增飲食'} close={close}>
-    <form className="stack" onSubmit={submit.submit}>
+  return <Modal title={persisted ? "編輯飲食" : "新增飲食"} editor submitId="food-editor" saving={submit.busy || processing} close={() => {if (submit.busy) return; if ((!photo && JSON.stringify(food) === JSON.stringify(initial)) || window.confirm("要放棄尚未儲存的變更嗎？")) close()}}>
+    <form className="stack" id="food-editor" onSubmit={submit.submit}>
+      <h3>食物照片</h3>
+      <PhotoField photoId={food.photoId} blob={photo} processing={setProcessing} change={(blob, clear) => {setPhoto(blob); if (clear) change({photoId:null})}}/>
       <Field label="食物名稱"><input required maxLength={160} value={food.food} onChange={e => change({food:e.target.value})} placeholder="例如：無糖豆漿"/></Field>
       <div className="form-grid">
         <Field label="日期"><input required type="date" value={food.date} onChange={e => change({date:e.target.value})}/></Field>
@@ -33,15 +35,12 @@ export function FoodEditor({initial, settings, close, notify, persisted = false}
         <NumberField label="份量" value={food.quantity} change={quantity => change({quantity})} positive/>
         <Field label="單位"><input value={food.unit} onChange={e => change({unit:e.target.value})} placeholder="份、g、ml"/></Field>
       </div>
-      <label className="check"><input type="checkbox" checked={food.estimated} onChange={e => change({estimated:e.target.checked})}/>營養數值為估算</label>
       <div><h3>營養成分</h3><p className="muted">未知可留白，已知為零請填 0。</p></div>
       <NutrientFields value={food} change={change}/>
-      <Field label="飲食建議"><textarea rows={2} value={food.advice} onChange={e => change({advice:e.target.value})}/></Field>
-      <Field label="備註"><textarea rows={2} value={food.notes} onChange={e => change({notes:e.target.value})}/></Field>
-      <h3>食物照片</h3>
-      <PhotoField photoId={food.photoId} blob={photo} processing={setProcessing} change={(blob, clear) => {setPhoto(blob); if (clear) change({photoId:null})}}/>
+      <details className="stack"><summary>更多資訊</summary><label className="check"><input type="checkbox" checked={food.estimated} onChange={e => change({estimated:e.target.checked})}/>營養數值為估算</label><Field label="飲食建議"><textarea rows={2} value={food.advice} onChange={e => change({advice:e.target.value})}/></Field>
+      <Field label="備註"><textarea rows={2} value={food.notes} onChange={e => change({notes:e.target.value})}/></Field></details>
       {persisted && <Notice>這裡的變更只會儲存在 App。Apple 健康中的樣本需在 Apple 健康自行管理。</Notice>}
-      <Warning message={submit.error}/><button className="button primary" disabled={submit.busy || processing}>儲存飲食</button>
+      <Warning message={submit.error}/>
     </form>
   </Modal>
 }
@@ -91,7 +90,7 @@ export function FoodImport({settings, close, notify}:Common) {
 export function FoodList({foods, open}: {foods:Food[], open:(row:Food)=>void}) {
   return <div className="food-list">{foods.map(row => <button key={row.id} className="food-row" onClick={() => open(row)}>
     <span className="food-icon"><Utensils size={17}/></span>
-    <span className="food-meta"><strong>{row.food}</strong><small>{[row.time ?? '時間未填', row.meal, row.quantity == null ? '' : fmt(row.quantity) + ' ' + row.unit, row.estimated ? '估算' : ''].filter(Boolean).join(' · ')}</small></span>
+    <span className="food-meta"><strong>{row.food}</strong><small>{[row.time ?? '時間未填', row.meal, row.quantity == null ? '' : fmt(row.quantity) + ' ' + unitLabel(row.unit), row.estimated ? '估算' : ''].filter(Boolean).join(' · ')}</small></span>
     <span className="food-kcal">{row.calories == null ? '未取得' : <>{fmt(row.calories)} <small>kcal</small></>}</span>
   </button>)}</div>
 }
@@ -118,9 +117,9 @@ export function FoodDetails({food, settings, close, edit, copy, favorite, notify
       <p className="muted">{[current.date, current.time ?? '時間未填', current.meal, current.source, current.estimated ? '估算值' : ''].filter(Boolean).join(' · ')}</p>
       <div className="detail-grid">{Object.entries(nutrition.parse(current)).map(([key,value]) => {
         const nutrient = key as keyof typeof names
-        return <div key={key}><small>{names[nutrient]}</small><strong>{fmt(value)}{value != null && ' ' + unitOf(nutrient)}</strong></div>
+        return <div key={key}><small>{names[nutrient]}</small><strong>{fmt(value)}{value != null && ' ' + displayUnit(nutrient)}</strong></div>
       })}</div>
-      {current.quantity != null && <p>份量 {fmt(current.quantity)} {current.unit}</p>}
+      {current.quantity != null && <p>份量 {fmt(current.quantity)} {unitLabel(current.unit)}</p>}
       {current.notes && <p>備註　{current.notes}</p>}{current.advice && <p>飲食建議　{current.advice}</p>}
       {photo && <LocalPhoto blob={photo.blob}/>}
       <div className="button-row">

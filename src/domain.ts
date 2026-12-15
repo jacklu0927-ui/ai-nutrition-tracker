@@ -1,13 +1,20 @@
 import { z } from 'zod'
 
 export const TZ = 'Asia/Taipei'
-export const keys = ['calories', 'protein', 'carbs', 'fat', 'saturated_fat', 'sugar', 'fiber', 'sodium'] as const
+export const appleKeys = ['calories', 'protein', 'carbs', 'fat', 'saturated_fat', 'sugar', 'fiber', 'sodium'] as const
+export const keys = ['calories','protein','fat','saturated_fat','trans_fat','carbs','sugar','fiber','sodium'] as const
 export type Nutrient = typeof keys[number]
 export const names: Record<Nutrient, string> = {
-  calories: '熱量', protein: '蛋白質', carbs: '碳水化合物', fat: '總脂肪',
-  saturated_fat: '飽和脂肪', sugar: '總糖', fiber: '膳食纖維', sodium: '鈉',
+  calories: '熱量', protein: '蛋白質', carbs: '碳水化合物', fat: '脂肪',
+  saturated_fat: '飽和脂肪', trans_fat: '反式脂肪', sugar: '糖', fiber: '膳食纖維', sodium: '鈉',
 }
 export const unitOf = (key: Nutrient) => key === 'calories' ? 'kcal' : key === 'sodium' ? 'mg' : 'g'
+export const nutrientColor = (key:Nutrient) => ({
+  calories:'#c96a2b', protein:'#397db7', carbs:'#a78417', sugar:'#bf5985', fat:'#9266b5',
+  saturated_fat:'#765398', trans_fat:'#80758e', fiber:'#438866', sodium:'#597b93',
+}[key])
+export const displayUnit = (key:Nutrient) => key === 'calories' ? '大卡' : key === 'sodium' ? '毫克' : '公克'
+export const unitLabel = (unit:string) => ({g:'公克',kg:'公斤',ml:'毫升',kcal:'大卡',mg:'毫克'}[unit.toLowerCase()] ?? unit)
 export const sources = ['包裝營養標示', 'ChatGPT 估算', '手動輸入', '歷史紀錄', 'Apple 健康', '其他'] as const
 export const states = ['尚未匯出', '已複製', '已開啟捷徑，待確認', '使用者確認已寫入', '使用者回報失敗'] as const
 export const now = () => new Date().toISOString()
@@ -115,7 +122,7 @@ export function scale(nutrition: Nutrition, from: number, to: number): Nutrition
 export function applePayload(food: Food, sampleTime = food.time) {
   const time = validTime.safeParse(sampleTime)
   if (!time.success) throw Error('請確認 Apple 健康樣本時間')
-  return { date: food.date + 'T' + time.data + ':00+08:00', food: food.food, ...nutrition.parse(food) }
+  return { date: food.date + 'T' + time.data + ':00+08:00', food: food.food, ...Object.fromEntries(appleKeys.map(key => [key, food[key]])) }
 }
 export const shortcut = (name: string) => 'shortcuts://run-shortcut?name=' + encodeURIComponent(name)
 export const fmt = (v: number | null | undefined) => v == null ? '未取得' : new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 }).format(v)
@@ -132,7 +139,7 @@ export const settingsSchema = z.object({
     .refine(m => new Set(m.map(x => x.name)).size === m.length && m.some(x => !x.hidden), '餐別不可重複，且至少保留一種可用餐別'),
   writeShortcut: label, readShortcut: label, goals: nutrition, age: value, sex: z.enum(['未設定', '男', '女']),
   height: value, weight: value, factor: z.number().min(1).max(3), bmr: value, tdee: value,
-  plan: z.enum(['自訂', '維持體重', '溫和減脂']), notes: text, backupDays: z.number().int().min(1).max(365),
+  plan: z.enum(['自訂', '維持體重', '溫和減脂', '增肌']), addedSugar: value.default(null), notes: text, backupDays: z.number().int().min(1).max(365),
   backupAt: stamp.nullable(),
 })
 export type Settings = z.infer<typeof settingsSchema>
@@ -140,16 +147,16 @@ export const defaults: Settings = {
   id: 'settings', theme: 'system', meals: mealDefaults.map(name => ({name, hidden: false})),
   writeShortcut: 'AI 飲食紀錄', readShortcut: 'AI 健康資料查詢',
   goals: empty(), age: null, sex: '未設定', height: null, weight: null, factor: 1.2,
-  bmr: null, tdee: null, plan: '自訂', notes: '', backupDays: 7, backupAt: null,
+  bmr: null, tdee: null, plan: '自訂', addedSugar:null, notes: '', backupDays: 7, backupAt: null,
 }
 export const bodyLabels = {
-  height_cm: '身高（cm）', weight_kg: '體重（kg）', bmi: 'BMI', body_fat_percent: '體脂率（%）',
-  fat_mass_kg: '脂肪量（kg）', muscle_mass_kg: '肌肉量（kg）', skeletal_muscle_kg: '骨骼肌量（kg）',
-  water_percent: '身體水分（%）', visceral_fat_level: '內臟脂肪等級', bmr_kcal: '基礎代謝率 BMR（kcal）',
-  lean_mass_kg: '去脂體重（kg）', waist_cm: '腰圍（cm）', hip_cm: '臀圍（cm）', waist_hip_ratio: '腰臀比',
+  height_cm: '身高（cm）', weight_kg: '體重（公斤）', bmi: 'BMI', body_fat_percent: '體脂率（%）',
+  fat_mass_kg: '脂肪量（公斤）', muscle_mass_kg: '肌肉量（公斤）', skeletal_muscle_kg: '骨骼肌量（公斤）',
+  water_percent: '身體水分（%）', visceral_fat_level: '內臟脂肪等級', bmr_kcal: '基礎代謝率 BMR（大卡）',
+  lean_mass_kg: '去脂體重（公斤）', waist_cm: '腰圍（cm）', hip_cm: '臀圍（cm）', waist_hip_ratio: '腰臀比',
 }
 export const activityLabels = {
-  steps: '步數', active_energy_kcal: '活動能量（kcal）', resting_energy_kcal: '靜態能量（kcal）',
+  steps: '步數', active_energy_kcal: '活動能量（大卡）', resting_energy_kcal: '靜態能量（大卡）',
   exercise_minutes: '運動時間（分鐘）', walking_running_distance_km: '步行及跑步距離（km）',
   sleep_minutes: '睡眠時間（分鐘）', heart_rate_bpm: '心率（bpm）', resting_heart_rate_bpm: '靜止心率（bpm）',
 }
@@ -162,7 +169,7 @@ const daily = z.object({
   date: validDate, source: label.default('Apple 健康'), completeness: z.enum(['complete', 'partial', 'unknown']).default('unknown'),
   method: z.enum(['daily_total', 'selected_source', 'estimate']).default('estimate'),
 })
-export const nutritionRow = daily.extend(nshape)
+export const nutritionRow = daily.extend(nutrition.omit({trans_fat:true}).shape)
 export const activityRow = daily.extend(fields(activityKeys))
 export const bodyInput = z.object({
   date: validDate, time: validTime.nullish(), source: label.default('Apple 健康'), sample_id: nid.nullish(),
@@ -195,36 +202,41 @@ const healthAliases: Record<string, string[]> = {
   body_measurements: ['body','bodyMetrics','measurements','身體測量'],
   date: ['day','日期'], time: ['時間'], source: ['來源'],
   steps: ['stepCount','steps_count','steps_步','步數'],
-  active_energy_kcal: ['activeEnergy','activeCalories','activeEnergyBurned','activeEnergyBurnedKcal','活動能量','活動能量kcal'],
-  resting_energy_kcal: ['restingEnergy','restingCalories','restingEnergyBurned','restingEnergyBurnedKcal','basalEnergyBurned','basalEnergyBurnedKcal','basalEnergyKcal','靜態能量','靜態能量kcal'],
+  active_energy_kcal: ['active_kcal','activeEnergy','activeCalories','activeEnergyBurned','activeEnergyBurnedKcal','活動能量','活動能量kcal'],
+  resting_energy_kcal: ['resting_kcal','restingEnergy','restingCalories','restingEnergyBurned','restingEnergyBurnedKcal','basalEnergyBurned','basalEnergyBurnedKcal','basalEnergyKcal','靜態能量','靜態能量kcal'],
   weight_kg: ['weight','bodyMass','bodyMassKg','體重','體重kg'],
   body_fat_percent: ['bodyFat','bodyFatPct','bodyFatPercentage','bodyFat%','bodyFatPercentage%','體脂率','體脂率%'],
   bmi: ['bodyMassIndex','bmi_kg_m2','身體質量指數'],
   height_cm: ['height','身高','身高cm'],
   lean_mass_kg: ['leanMass','leanBodyMass','leanBodyMassKg','去脂體重','去脂體重kg'],
 }
-function healthObject(input: unknown, fields: readonly string[], aliases: Record<string, string[]> = {}) {
+function healthObject(input: unknown, fields: readonly string[], aliases: Record<string, string[]> = {}, details?:string[]) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return input
   const original = input as Record<string, unknown>
-  const normalized = new Map(Object.entries(original).map(([key, val]) => [healthKey(key), val]))
+  const entries = Object.entries(original)
   return Object.fromEntries(fields.flatMap(field => {
-    if (Object.hasOwn(original,field)) return [[field, original[field]]]
-    for (const candidate of [field, ...(aliases[field] ?? []), ...(healthAliases[field] ?? [])]) {
-      const key = healthKey(candidate)
-      if (normalized.has(key)) return [[field,normalized.get(key)]]
+    const matches = new Set([field,...(aliases[field] ?? []),...(healthAliases[field] ?? [])].map(healthKey))
+    const candidates = entries.filter(([key]) => matches.has(healthKey(key)))
+    if (!candidates.length) return []
+    const [key,val] = candidates.find(([key]) => key === field) ?? candidates[0]
+    if (candidates.some(([,other]) => JSON.stringify(val) !== JSON.stringify(other))) {
+      throw Error('欄位衝突：' + candidates.map(([name]) => name).join('、'))
     }
-    return []
+    if (key !== field) details?.push(key + ' → ' + field)
+    return [[field,val]]
   }))
 }
 export function previewHealthImport(raw: string) {
-  const input = healthObject(readJson(raw), Object.keys(healthSchema.shape)) as Record<string, unknown> | null
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return {batch:healthSchema.parse(input), skipped:[]}
+  const details: string[] = []
+  const input = healthObject(readJson(raw), Object.keys(healthSchema.shape),{},details) as Record<string, unknown> | null
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {batch:healthSchema.parse(input), skipped:[],corrections:details}
   const range = rangeSchema.parse(healthObject(input.range,['start','end'],{start:['startDate'],end:['endDate']}))
   const skipped: string[] = []
-  const nutrients = Object.fromEntries(keys.map(key => [key,[key + '_' + unitOf(key),names[key],names[key] + unitOf(key)]]))
+  const corrections = details
+  const nutrients = Object.fromEntries(appleKeys.map(key => [key,[key + '_' + unitOf(key),names[key],names[key] + unitOf(key),names[key] + displayUnit(key), ...(key === 'fat' ? ['總脂肪'] : key === 'sugar' ? ['總糖'] : [])]]))
   const measurements = Object.fromEntries(Object.entries({...bodyLabels,...activityLabels}).map(([key,label]) => [key,[label,label.split('（')[0]]]))
   const schemas = {nutrition_daily:nutritionRow, activity_daily:activityRow, body_measurements:bodyInput, samples:sampleSchema}
-  const result: Record<string, unknown> = {...input,range}
+  const result: Record<string, unknown> = {...input,range,type:input.type === 'applehealthimport' ? 'apple_health_import' : input.type,unsupported:Array.isArray(input.unsupported) ? input.unsupported.map(item => typeof item === 'string' ? bodyKeys.find(k => healthKey(k) === healthKey(item)) ?? item : item) : input.unsupported}
   for (const key of Object.keys(schemas) as (keyof typeof schemas)[]) {
     const rows = input[key]
     if (rows == null) { result[key] = []; continue }
@@ -233,7 +245,13 @@ export function previewHealthImport(raw: string) {
     const limit = key === 'samples' ? 20000 : key === 'body_measurements' ? 10000 : 4000
     if (rows.length > limit) throw Error(key + ' 超過筆數限制')
     result[key] = rows.flatMap((row,index) => {
-      const candidate = healthObject(row,Object.keys(schema.shape),key === 'nutrition_daily' ? nutrients : measurements)
+      let candidate: unknown
+      try {
+        candidate = healthObject(row,Object.keys(schema.shape),key === 'nutrition_daily' ? nutrients : measurements,corrections)
+      } catch (error) {
+        skipped.push(key + ' 第 ' + (index + 1) + ' 筆：' + errorText(error))
+        return []
+      }
       if (candidate && typeof candidate === 'object' && !Array.isArray(candidate) && key !== 'samples') {
         const fields = key === 'nutrition_daily' ? keys : key === 'activity_daily' ? activityKeys : bodyKeys
         const data = candidate as Record<string,unknown>
@@ -250,9 +268,13 @@ export function previewHealthImport(raw: string) {
       return []
     })
   }
-  return {batch:healthSchema.parse(result),skipped}
+  return {batch:healthSchema.parse(result),skipped,corrections:[...new Set(corrections)]}
 }
-export const parseHealth = (raw: string) => healthSchema.parse(readJson(raw))
+export const parseHealth = (raw: string) => {
+  const result = previewHealthImport(raw)
+  if (result.skipped.length) throw Error(result.skipped[0])
+  return result.batch
+}
 
 export function filterRestingEnergy(batch: HealthImport, include: boolean): HealthImport {
   if (include) return batch
@@ -274,7 +296,14 @@ export const templateSchema = nutrition.extend({
 export type Template = z.infer<typeof templateSchema>
 export const statusSchema = z.object({date: validDate, completed: z.boolean()})
 export const dbPhotoSchema = z.object({id: nid, blob: z.instanceof(Blob)})
+const validationDetails = new Map<string,string>()
+export const technicalDetails = (message:string) => validationDetails.get(message)
 export function errorText(error: unknown) {
-  if (error instanceof z.ZodError) return error.issues.slice(0, 5).map(e => [e.path.join('.'), e.message].filter(Boolean).join(' · ')).join('；')
-  return error instanceof Error ? error.message : '操作失敗'
+  if (error instanceof z.ZodError) {
+  const message = error.issues.slice(0, 5).map(e => [e.path.join('.'), (/[\u3400-\u9fff]/u.test(e.message) ? e.message : e.code === 'invalid_type' && e.input === undefined ? '請填寫必要欄位或確認資料格式' : '輸入內容不符合要求')].filter(Boolean).join(' · ')).join('；')
+  if (validationDetails.size >= 20) validationDetails.clear()
+  validationDetails.set(message,error.issues.map(issue => issue.path.join('.') + ' · ' + issue.code + ' · ' + issue.message).join('\n'))
+  return message
+  }
+  return error instanceof Error && /[\u3400-\u9fff]/u.test(error.message) ? error.message : '操作失敗，請確認輸入內容後再試一次。'
 }

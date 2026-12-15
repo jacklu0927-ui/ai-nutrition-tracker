@@ -86,3 +86,26 @@ it('accepts shortcut aliases and valid rows independently, with resting energy o
   expect(filterRestingEnergy(result.batch,true)).toEqual(result.batch)
   expect(previewHealthImport(JSON.stringify({...result.batch,activity_daily:null})).batch.body_measurements).toHaveLength(1)
 })
+
+it('phase two preserves legacy trans fat null and detects conflicting Health aliases', async () => {
+  const {applePayload,parseFood,previewHealthImport} = await import('../src/domain')
+  const day = '2026-12-14'
+  const [legacy,updated] = parseFood('[{"food":"舊資料"},{"food":"新資料","trans_fat":0}]',day)
+  expect(legacy.trans_fat).toBeNull()
+  expect(updated.trans_fat).toBe(0)
+  expect(applePayload(updated,'12:00')).not.toHaveProperty('trans_fat')
+  const wire = {
+    schemaversion:1,type:'applehealthimport',timezone:'Asia/Taipei',exportedat:day+'T12:00:00+08:00',
+    range:{start:day,end:day},nutritiondaily:[{date:day,saturatedfatg:3}],activitydaily:[{date:day,activekcal:42,resting_kcal:123}],
+    bodymeasurements:[{date:day,waisthip_ratio:0.8}],unsupported:['fatmasskg','waisthipratio'],
+  }
+  const {batch} = previewHealthImport(JSON.stringify(wire))
+  expect(batch.nutrition_daily[0].saturated_fat).toBe(3)
+  expect(batch.activity_daily[0]).toMatchObject({active_energy_kcal:42,resting_energy_kcal:123})
+  expect(batch.body_measurements[0].waist_hip_ratio).toBe(0.8)
+  expect(batch.unsupported).toEqual(['fat_mass_kg','waist_hip_ratio'])
+  const conflict = previewHealthImport(JSON.stringify({...wire,nutritiondaily:[{date:day,protein:2,proteing:1}]}))
+  expect(conflict.skipped[0]).toContain('欄位衝突')
+  expect(conflict.batch.nutrition_daily).toHaveLength(0)
+  expect(conflict.batch.body_measurements).toHaveLength(1)
+})
