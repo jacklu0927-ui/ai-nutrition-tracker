@@ -188,7 +188,83 @@ export const healthSchema = z.object({
   }
 })
 export type HealthImport = z.infer<typeof healthSchema>
+const healthKey = (key: string) => key.normalize('NFKC').toLowerCase().replace(/[^a-z0-9\p{Script=Han}%]/gu, '')
+const healthAliases: Record<string, string[]> = {
+  nutrition_daily: ['nutrition','dailyNutrition','營養','每日營養'],
+  activity_daily: ['activity','dailyActivity','活動','每日活動'],
+  body_measurements: ['body','bodyMetrics','measurements','身體測量'],
+  date: ['day','日期'], time: ['時間'], source: ['來源'],
+  steps: ['stepCount','steps_count','steps_步','步數'],
+  active_energy_kcal: ['activeEnergy','activeCalories','activeEnergyBurned','activeEnergyBurnedKcal','活動能量','活動能量kcal'],
+  resting_energy_kcal: ['restingEnergy','restingCalories','restingEnergyBurned','restingEnergyBurnedKcal','basalEnergyBurned','basalEnergyBurnedKcal','basalEnergyKcal','靜態能量','靜態能量kcal'],
+  weight_kg: ['weight','bodyMass','bodyMassKg','體重','體重kg'],
+  body_fat_percent: ['bodyFat','bodyFatPct','bodyFatPercentage','bodyFat%','bodyFatPercentage%','體脂率','體脂率%'],
+  bmi: ['bodyMassIndex','bmi_kg_m2','身體質量指數'],
+  height_cm: ['height','身高','身高cm'],
+  lean_mass_kg: ['leanMass','leanBodyMass','leanBodyMassKg','去脂體重','去脂體重kg'],
+}
+function healthObject(input: unknown, fields: readonly string[], aliases: Record<string, string[]> = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return input
+  const original = input as Record<string, unknown>
+  const normalized = new Map(Object.entries(original).map(([key, val]) => [healthKey(key), val]))
+  return Object.fromEntries(fields.flatMap(field => {
+    if (Object.hasOwn(original,field)) return [[field, original[field]]]
+    for (const candidate of [field, ...(aliases[field] ?? []), ...(healthAliases[field] ?? [])]) {
+      const key = healthKey(candidate)
+      if (normalized.has(key)) return [[field,normalized.get(key)]]
+    }
+    return []
+  }))
+}
+export function previewHealthImport(raw: string) {
+  const input = healthObject(readJson(raw), Object.keys(healthSchema.shape)) as Record<string, unknown> | null
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {batch:healthSchema.parse(input), skipped:[]}
+  const range = rangeSchema.parse(healthObject(input.range,['start','end'],{start:['startDate'],end:['endDate']}))
+  const skipped: string[] = []
+  const nutrients = Object.fromEntries(keys.map(key => [key,[key + '_' + unitOf(key),names[key],names[key] + unitOf(key)]]))
+  const measurements = Object.fromEntries(Object.entries({...bodyLabels,...activityLabels}).map(([key,label]) => [key,[label,label.split('（')[0]]]))
+  const schemas = {nutrition_daily:nutritionRow, activity_daily:activityRow, body_measurements:bodyInput, samples:sampleSchema}
+  const result: Record<string, unknown> = {...input,range}
+  for (const key of Object.keys(schemas) as (keyof typeof schemas)[]) {
+    const rows = input[key]
+    if (rows == null) { result[key] = []; continue }
+    if (!Array.isArray(rows)) { skipped.push(key + ' 格式不正確'); result[key] = []; continue }
+    const schema = schemas[key]
+    const limit = key === 'samples' ? 20000 : key === 'body_measurements' ? 10000 : 4000
+    if (rows.length > limit) throw Error(key + ' 超過筆數限制')
+    result[key] = rows.flatMap((row,index) => {
+      const candidate = healthObject(row,Object.keys(schema.shape),key === 'nutrition_daily' ? nutrients : measurements)
+      if (candidate && typeof candidate === 'object' && !Array.isArray(candidate) && key !== 'samples') {
+        const fields = key === 'nutrition_daily' ? keys : key === 'activity_daily' ? activityKeys : bodyKeys
+        const data = candidate as Record<string,unknown>
+        const invalid = fields.filter(field => Object.hasOwn(data,field) && !value.safeParse(data[field]).success)
+        if (invalid.length) {
+          skipped.push(key + ' 第 ' + (index + 1) + ' 筆的無效欄位：' + invalid.join('、'))
+          for (const field of invalid) delete data[field]
+          if (!fields.some(field => Object.hasOwn(data,field))) return []
+        }
+      }
+      const parsed = schema.safeParse(candidate)
+      if (parsed.success && parsed.data.date >= range.start && parsed.data.date <= range.end) return [parsed.data]
+      skipped.push(key + ' 第 ' + (index + 1) + ' 筆格式或日期不符')
+      return []
+    })
+  }
+  return {batch:healthSchema.parse(result),skipped}
+}
 export const parseHealth = (raw: string) => healthSchema.parse(readJson(raw))
+
+export function filterRestingEnergy(batch: HealthImport, include: boolean): HealthImport {
+  if (include) return batch
+  const aliases = ['resting_energy_kcal', ...(healthAliases.resting_energy_kcal ?? [])].map(healthKey)
+  return {
+    ...batch,
+    activity_daily: batch.activity_daily
+      .filter(row => row.resting_energy_kcal == null || activityKeys.some(key => key !== 'resting_energy_kcal' && row[key] != null))
+      .map(row => ({...row,resting_energy_kcal:null})),
+    samples: batch.samples.filter(row => !aliases.includes(healthKey(row.metric))),
+  }
+}
 export const labSchema = z.object({ id: nid, date: validDate, item: label, result: text.min(1), unit: text, reference: text, notes: text, photoId: nid.nullable() })
 export type Lab = z.infer<typeof labSchema>
 export const templateSchema = nutrition.extend({

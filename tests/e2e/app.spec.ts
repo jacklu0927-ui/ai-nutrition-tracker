@@ -65,14 +65,19 @@ test('舊版 JSON、重複警告與 Apple 健康差值獨立', async ({page}) =>
   await page.getByRole('button',{name:'匯入健康 JSON'}).click()
   await page.getByLabel('貼上 JSON').fill(JSON.stringify({
     schema_version:1,type:'apple_health_import',timezone:'Asia/Taipei',exported_at:date + 'T20:00:00+08:00',
-    range:{start:date,end:date},nutrition_daily:[{date,calories:103,protein:0}],
+    range:{start:date,end:date},nutrition_daily:[{date,'calories (kcal)':103,protein:0}],
+    activityDaily:[{date,stepCount:235,'restingEnergy (kcal)':1490},{date,steps:'invalid'}],
   }))
   await page.getByRole('button',{name:'預覽匯入'}).click()
+  await expect(page.getByRole('checkbox',{name:'匯入靜態能量'})).not.toBeChecked()
+  await expect(page.getByText(/略過 1 筆/)).toBeVisible()
   await page.getByRole('button',{name:'確認匯入健康資料'}).click()
   const cells = page.getByRole('row',{name:/熱量/}).getByRole('cell')
   await expect(cells.nth(0)).toHaveText('103 kcal')
   await expect(cells.nth(1)).toContainText('103 kcal')
   await expect(cells.nth(2)).toHaveText('0 kcal')
+  await expect(page.getByText('235',{exact:true})).toBeVisible()
+  await expect(page.getByText('1,490',{exact:true})).toHaveCount(0)
 })
 test('深色模式、備份下載、清除和完整還原', async ({page}) => {
   await page.goto('./')

@@ -66,3 +66,23 @@ describe('台灣日期和營養格式', () => {
     expect(result).toBe('\uFEFF"food","note","known","number"\r\n"\'  =1+1","A""B","0","-2"')
   })
 })
+
+it('accepts shortcut aliases and valid rows independently, with resting energy opt in', async () => {
+  const {previewHealthImport,filterRestingEnergy} = await import('../src/domain')
+  const date = '2026-12-14'
+  const result = previewHealthImport(JSON.stringify({
+    schemaVersion:1,type:'apple_health_import',timezone:'Asia/Taipei',exportedAt:date + 'T22:00:00+08:00',
+    range:{startDate:date,endDate:date},
+    nutritionDaily:[{date,'calories (kcal)':0}],
+    bodyMeasurements:[{date,'體重 (kg)':68,'bodyFat (%)':23,'BMI (kg/m²)':22}],
+    activityDaily:[{date,stepCount:0,'activeEnergy (kcal)':40,'restingEnergy (kcal)':100},{date,steps:'invalid'}],
+    samples:[{date,metric:'restingEnergy',source:'fixture',unit:'kcal',value:100}],
+  }))
+  expect(result.skipped).toHaveLength(1)
+  expect(result.batch.nutrition_daily[0]).toMatchObject({calories:0,fiber:null})
+  expect(result.batch.body_measurements[0]).toMatchObject({weight_kg:68,body_fat_percent:23,bmi:22,height_cm:null})
+  expect(filterRestingEnergy(result.batch,false).activity_daily[0]).toMatchObject({steps:0,active_energy_kcal:40,resting_energy_kcal:null})
+  expect(filterRestingEnergy(result.batch,false).samples).toHaveLength(0)
+  expect(filterRestingEnergy(result.batch,true)).toEqual(result.batch)
+  expect(previewHealthImport(JSON.stringify({...result.batch,activity_daily:null})).batch.body_measurements).toHaveLength(1)
+})

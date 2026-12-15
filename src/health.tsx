@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { ArrowDownToLine, ExternalLink, FlaskConical, HeartPulse, Plus, Scale } from 'lucide-react'
 import {
   activityKeys, activityLabels, bodyKeys, bodyLabels, bodySchema, errorText, fmt, id, keys, labSchema,
-  names, parseHealth, shortcut, today, total, unitOf, type Body, type Food, type HealthImport, type Lab, type Settings,
+  names, previewHealthImport, filterRestingEnergy, shortcut, today, total, unitOf, type Body, type Food, type Lab, type Settings,
 } from './domain'
 import { db, deleteWithPhoto, importHealth, saveWithPhoto, selectDaily } from './db'
 import { DateSwitch, Empty, Field, JsonInput, Modal, Notice, NumberField, PhotoField, Warning, useSubmit, type Notify } from './ui'
@@ -75,7 +75,10 @@ function LabRow({row, edit}: {row:Lab,edit:()=>void}) {
 }
 function HealthJSON({close,notify}: {close:()=>void,notify:Notify}) {
   const [raw,setRaw] = useState('')
-  const [preview,setPreview] = useState<HealthImport>()
+  const [parsed,setParsed] = useState<ReturnType<typeof previewHealthImport>>()
+  const [includeResting,setIncludeResting] = useState(false)
+  const preview = parsed && filterRestingEnergy(parsed.batch,includeResting)
+  const count = preview ? preview.nutrition_daily.length + preview.activity_daily.length + preview.body_measurements.length + preview.samples.length : 0
   const [problem,setProblem] = useState('')
   const submit = useSubmit(async () => {
     if (!preview) return
@@ -84,13 +87,16 @@ function HealthJSON({close,notify}: {close:()=>void,notify:Notify}) {
   return <Modal title="匯入 Apple 健康資料" close={close}>
     <div className="stack">
       {!preview ? <JsonInput value={raw} change={v => {setRaw(v);setProblem('')}} error={setProblem} run={() => {
-        try {setPreview(parseHealth(raw));setProblem('')} catch (e) {setProblem(errorText(e))}
+        try {setParsed(previewHealthImport(raw));setIncludeResting(false);setProblem('')} catch (e) {setProblem(errorText(e))}
       }}/> : <>
         <Notice>查詢期間 {preview.range.start} 至 {preview.range.end}。這批資料會更新健康快照，可在健康頁查看與本機飲食的差異。</Notice>
+        <label className="check"><input type="checkbox" checked={includeResting} onChange={e => setIncludeResting(e.target.checked)}/>匯入靜態能量</label>
+        {!!parsed?.skipped.length && <Notice>略過 {parsed.skipped.length} 筆無效資料。{parsed.skipped.slice(0,5).join('；')}</Notice>}
+        {!count && <Notice>目前沒有可匯入的有效資料。</Notice>}
         <div className="detail-grid"><div><small>營養每日資料</small><strong>{preview.nutrition_daily.length}</strong></div><div><small>活動每日資料</small><strong>{preview.activity_daily.length}</strong></div><div><small>身體測量</small><strong>{preview.body_measurements.length}</strong></div><div><small>原始樣本</small><strong>{preview.samples.length}</strong></div></div>
         {!!preview.unsupported.length && <p>捷徑標記不支援或無法取得的項目　{preview.unsupported.join('、')}</p>}
         <details><summary>查看驗證後的 JSON</summary><pre className="code preview-text">{JSON.stringify(preview,null,2)}</pre></details>
-        <div className="button-row"><button className="button" onClick={() => setPreview(undefined)}>返回 JSON</button><button className="button primary" disabled={submit.busy} onClick={() => void submit.submit()}>確認匯入健康資料</button></div>
+        <div className="button-row"><button className="button" onClick={() => setParsed(undefined)}>返回 JSON</button><button className="button primary" disabled={submit.busy || !count} onClick={() => void submit.submit()}>確認匯入健康資料</button></div>
       </>}
       <Warning message={problem || submit.error}/>
     </div>
@@ -138,7 +144,7 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
             return <tr key={k}><th>{names[k]}</th><td>{amount(app)}</td><td>{amount(apple)}{row && <small>{row.source} · {row.completeness === 'complete' ? '完整' : row.completeness === 'partial' ? '部分' : '完整性未知'}</small>}</td><td>{app != null && apple != null ? amount(apple-app) : '—'}</td></tr>
           })}</tbody></table></div>
         </section>
-        <section className="panel stack"><h2>當日活動</h2><p className="muted">多裝置可能提供重疊樣本。來源估算與單一裝置數值應搭配來源一起閱讀。</p>
+        <section className="panel stack"><h2>當日活動</h2><p className="muted">步數及能量僅供參考。未佩戴 Apple Watch 時，活動資料可能不完整。數值請搭配來源閱讀。</p>
           <div className="detail-grid">{activityKeys.map(k => <div key={k}><small>{activityLabels[k]}</small><strong>{fmt(a[k]?.[k])}</strong>{a[k] && <small>{a[k]?.source} · {a[k]?.method === 'daily_total' ? '捷徑日總量' : a[k]?.method === 'selected_source' ? '指定來源' : '估算'} · {a[k]?.completeness === 'complete' ? '完整' : a[k]?.completeness === 'partial' ? '部分' : '完整性未知'}</small>}</div>)}</div>
         </section>
       </>}

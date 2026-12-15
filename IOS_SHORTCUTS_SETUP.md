@@ -31,37 +31,42 @@
 
 ## B. AI 健康資料查詢
 
-1. 建立「AI 健康資料查詢」。以「從選單中選擇」提供今日、昨日、最近 7 天、最近 30 天、最近 90 天及自訂。使用「目前日期」、「調整日期」和日期輸入，計算開始日與含首尾的結束日。最近 N 天以今天減 N−1 天為開始。自訂請檢查開始日早於或等於結束日。
-2. 用「格式化日期」將日期設為 yyyy-MM-dd；匯出時間使用含時區的 ISO 8601。請在台灣時區執行，或在可指定的日期格式化選項選 Asia/Taipei。先取得各日午夜與隔日午夜，以開始 ≤ 樣本時間 < 結束查詢。遇到跨日活動樣本，而捷徑無法可靠拆分時，記為估算或省略。
-3. 以「重複」逐日迭代。「尋找健康樣本」選種類、加入日期篩選，並用「取得健康樣本詳細資料」讀值、單位、開始時間和來源。這兩個動作在你的版本能提供的屬性與型別須真機查核。
-4. 初始化每日營養和活動辭典、身體測量列表、選填樣本列表、不支援項目列表。每筆每日辭典設定 date、source、completeness、method。遇到多裝置的步數、活動及靜態能量，先選擇單一明確來源，用來源篩選後再做合計；若仍無法處理重疊，將 method 設為 estimate 或省略該項。能確定是可靠的日總量時才使用 daily_total。單一來源使用 selected_source。今天、部分時段、授權不全的快照用 partial；無法判斷用 unknown；確定覆蓋完整台灣日才用 complete。如果各指標的來源或完整性不同，應各建一筆快照，其他指標省略。
-5. 營養使用 A 表的鍵與單位。將同日、同來源且已確認無重複的膳食樣本合計。無資料的欄位省略，App 會轉為 null。捷徑若支援正確序列化 JSON null，也可直接輸出 null；避免空字串、字串 "null" 或用 0 代填。
-6. 身體測量宜保留樣本層級的 date、time（HH:mm，未知省略）、source、相應數值；能取得穩定 ID 時另加 sample_id。支援欄位見下表。多個身體測量可各自建立一筆辭典。
-7. 使用「辭典」與「加入到變數」組裝 JSON 記錄。將列表餵給外層辭典對應鍵。輸出使用捷徑的辭典轉文字，例如將辭典傳給「取得輸入中的文字」，並用「快速查看」確認結果是有效 JSON。若型別不支援，省略資料並在 unsupported 填入型別名稱；權限不足或沒有可核對的樣本時，請保持欄位未取得並提示使用者。
-8. 接「複製到剪貼簿」，或使用「設定名稱」加上 .json，再以「儲存檔案」儲存。在 PWA 的「健康數據 → Apple 健康」預覽、核對來源和範圍，再確認匯入。剪貼簿讀取受限時可手動貼上或選取檔案。
+這個捷徑只讀取 Apple 健康，並在 iPhone 本機產生 JSON。保留既有的日期選單、來源選擇、營養與活動查詢、快速預覽、複製與存檔。所有使用者資料來自本次實際讀到的健康樣本或已確認的 Apple 健康區間統計。
 
-| 資料 | JSON 鍵與單位 |
-|---|---|
-| 身體測量 | weight_kg、height_cm、bmi、body_fat_percent（0–100）、lean_mass_kg、waist_cm |
-| 活動 | steps（步）、active_energy_kcal、resting_energy_kcal、exercise_minutes、walking_running_distance_km |
-| 選填，逐項真機查核 | sleep_minutes、heart_rate_bpm、resting_heart_rate_bpm |
+### 逐日查詢與初始化
 
-例如體脂讀成比例 0.24 時先確認動作所提供的單位，再轉為 24%；距離公尺除以 1000、身高公尺乘以 100。只納入可驗證的單位。睡眠階段可能重疊，睡眠合計需要確認統計規則。若捷徑不提供某項，列入 unsupported，保留其他查詢結果。
+1. 以「從選單中選擇」保留今日、昨日、最近 7 天、最近 30 天、最近 90 天及自訂。先將目前時間轉成 Asia/Taipei。最近 N 天的起日是台灣今天減 N−1 個日曆日，迄日是今天。自訂日期確認起日早於或等於迄日。
+2. 建立輸出清單。每次進入逐日迴圈，用 Asia/Taipei 的日曆日計算「當日 00:00（DayStart）」與「隔日 00:00（DayEnd）」，用區間 DayStart ≤ 時刻 < DayEnd。保留查詢執行時間，今天的實際查詢截止於執行時間，並標示 partial。輸出的 date 一律取該台灣日曆日的 yyyy-MM-dd。樣本的歸日依據完整時間及時區；HH:mm 只用於輸出。
+3. 在逐日迴圈**最前面**建立新的營養、活動辭典和暫存清單。依指標及來源把加總、有效樣本數、跨界未分配旗標與去重集合重設為 0、0、false 與空集合。當日的步數、活動能量、靜態能量輸出先設為 JSON null。只有整段查詢的輸出陣列、已選來源和去重後的 unsupported 清單跨日保留。
+4. 對 steps、active_energy_kcal、resting_energy_kcal 各自使用「尋找健康樣本」，或先依類型與來源取回樣本再按時間分組。讀取量值、單位、實際起訖時間、來源及可取得的穩定 ID。用日期、指標與來源配對；清單長度、排序與索引都可能不同。其他活動與營養指標也依相同日期及來源獨立處理。型別、日期篩選和詳細資訊依 iOS 版本在真機查核。[Apple 捷徑篩選指南](https://support.apple.com/guide/shortcuts/intro-to-find-and-filter-actions-apd3c845e881/ios)
+5. 每個指標以同一來源內可核對、去重後的數值計算。重複樣本優先用原始穩定 ID 去重；只有能確定是同一樣本時才以來源、類型、起訖日期、值與單位辨識。iPhone 與 Apple Watch 可能記錄相同時段，依指標固定選擇一個來源，或各來源分列並維持來源可辨識。保留實際量值和經確認的單位換算，也保留未配戴手錶時的偏低數值。0 只有在樣本或日總量明確回傳 0 時才輸出；當日當指標沒有有效資料時填真正的 JSON null。每日都建立活動列；不同來源或品質可分列，每列須有實際來源或 App 預設的 Apple 健康來源。
 
-外層 JSON 欄位為 schema_version（1）、type（apple_health_import）、timezone（Asia/Taipei）、exported_at（含時區的 ISO 8601）、range（start、end）、nutrition_daily、body_measurements、activity_daily，以及選填的 samples、unsupported。只有有資料的種類需要輸出陣列。samples 每筆需含 date、source、metric、value、unit，另可帶 time、sample_id。App 保存這些樣本供備份與匯出，逐日圖表使用每日快照。沒有樣本 ID 時使用來源、日期、時間與數值指紋，可能合併恰好相同的獨立樣本。
+### 跨午夜樣本
 
-~~~json
-{
-  "schema_version": 1,
-  "type": "apple_health_import",
-  "timezone": "Asia/Taipei",
-  "exported_at": "2026-12-15T10:00:00+08:00",
-  "range": { "start": "2026-12-14", "end": "2026-12-15" },
-  "nutrition_daily": [{ "date": "2026-12-14", "calories": 103, "protein": 0, "fiber": null, "source": "測試來源", "completeness": "complete", "method": "selected_source" }],
-  "body_measurements": [],
-  "activity_daily": [],
-  "unsupported": []
-}
-~~~
+- **點樣本**以開始時刻歸日。午夜整點屬於新的一天。
+- **區間樣本**以 SampleStart < DayEnd 且 SampleEnd > DayStart 找出與當日相交者。查詢需涵蓋前一日開始、當日才結束的樣本。只用「開始時間介於當日」會漏掉這些樣本。如果捷徑無法直接用起訖時間篩選，取回能涵蓋與範圍相交的候選資料，再以原始起訖時間檢查；無法證明涵蓋或結束時間不明時，保留為未取得。
+- 若區間完整位於當日，包含 SampleEnd 恰為隔日午夜，可將其實際數值計入當日；只有在期限前已完成的區間才計入今天截至執行時間的合計。午夜結束的區間與後一天沒有重疊。
+- 跨午夜的能量或步數先採用能在裝置上核實、對齊台灣午夜且有同一來源口徑的 Apple 健康日總量，或使用 Apple 健康實際提供、可明確歸給各日的較細樣本。**只有一筆跨日總量時，既無法得知兩側各實測多少，也無法確定受影響日期的完整日總量。** 對缺乏可信分段的日期，該指標填 null，該快照標 partial，並在 unsupported 記下日期、指標和原因。也適用於跨越本次查詢首尾的樣本。其餘指標照常產生；保留同筆原始數值時只輸出一次至選填 samples（開始日須在查詢範圍內）。samples v1 只存開始日、開始時間及原始值。
+- 採已核實的 Apple 日總量填 daily_total；從單一來源自行加總可完整歸日的樣本填 selected_source。拿到同日同來源的 Apple 日總量時採用整筆總量。完整查詢而當天實際量測偏低可照實輸出；下一天或上一天的記錄不會用於填補。只有完整查詢的歷史日標 complete；今天、已知缺漏或有未分配跨日樣本標 partial；無法確認覆蓋狀況填 unknown。
 
-上例為虛構格式範例。若當日或部分範圍重匯，App 依日期、來源、查詢範圍、完整性與匯出時間選用快照。來源估算值與健康 App 的各裝置合併總量可能不同。若資料在 PWA 一直顯示未取得，先在捷徑的快速查看核對 JSON、讀取授權、來源、日期範圍和單位。
+### 補充五種身體測量
+
+分別新增五個「尋找健康樣本」查詢，使用同一日期範圍，從每筆實際量測時間轉成台灣的 date 與 time。每筆量測各產生一列 body_measurements，保留真實來源及可選 sample_id。兩個同日樣本可能是不同時間的測量；只在確定是同一個測量事件時共用記錄。以下鍵已由 App 支援，可選型別及顯示名稱請在 iPhone 確認。
+
+| 搜尋的健康類型 | JSON 鍵 | 匯出單位 |
+|---|---|---|
+| 體重 | weight_kg | kg |
+| 體脂率 | body_fat_percent | % 百分數；確認原值是比例才乘 100 |
+| 身體質量指數 | bmi | kg/m²；直接使用健康樣本 |
+| 身高 | height_cm | cm |
+| 去脂體重 | lean_mass_kg | kg |
+
+只有取得實際樣本、日期與可確認單位才輸出該筆。缺少 BMI 或去脂體重時保留未取得。原有的腰圍、營養、活動、距離與選填睡眠和心率查詢仍可使用。心率以讀到的每日統計或明確標示的樣本為準；睡眠時段需能可靠判斷重疊才產生日總量。
+
+### JSON 與匯入
+
+- 外層用 schema_version（數字 1）、type（apple_health_import）、timezone（Asia/Taipei）、exported_at（含秒及時區的 ISO 8601）及 range（start、end，均為 yyyy-MM-dd，含首尾）。依資料填入 nutrition_daily、activity_daily、body_measurements、選填 samples、unsupported。營養欄位及單位沿用 A 節表格；活動值使用 steps（步）、active_energy_kcal／resting_energy_kcal（kcal）、exercise_minutes／sleep_minutes（分鐘）、walking_running_distance_km（km）、heart_rate_bpm／resting_heart_rate_bpm（bpm）。
+- samples 每筆需含 date、source、metric、value、unit，可帶 time（HH:mm）及樣本穩定 ID sample_id。來源及 unsupported 項目使用簡短文字；可用日期加指標合併相同原因。每日列沿用 date、source、completeness、method。所有列的 date 須在 range 內。
+- 使用「辭典」和「加入到變數」整理資料，再序列化為有效 JSON。在「快速查看」確認缺少的三個每日指標輸出為未加引號的 null。若辭典轉換會移除空值或轉成字串，改用能保留真正 JSON null 的序列化流程，再進行匯出。只使用本次讀取的資料，輸出至剪貼簿或儲存 JSON 到「我的 iPhone」。
+- 在 PWA「健康數據 → Apple 健康」先預覽後匯入。如果曾匯入日期錯置的資料，App 可能仍保留舊快照；同一日期的舊完整快照或不同來源都可能有已知值。要比對修正後的資料，可將新的 source 設為實際來源加「逐日校正」，再於健康或趨勢頁指定該來源檢視。首頁會依既有規則選可用快照，這次捷徑修正不會清除舊紀錄。
+- 匯入預覽支援標準欄位以及常見的捷徑別名，例如 stepCount、activeEnergy (kcal)、weight (kg) 和 bodyFat (%)。欄位名稱的單位必須符合匯出契約。無效欄位或資料列會顯示在預覽摘要，有效內容仍可匯入。「匯入靜態能量」預設關閉，只影響本次匯入。
