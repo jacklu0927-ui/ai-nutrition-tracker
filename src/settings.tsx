@@ -167,12 +167,12 @@ function Preferences({settings,notify,section}:{settings:Settings,notify:Notify,
     })
     notify('設定已儲存')
   })
-  const bodies = useLiveQuery(() => db.bodyMeasurements.orderBy("date").reverse().toArray().then(rows => rows.sort((a,b) => (b.date + (b.time ?? "")).localeCompare(a.date + (a.time ?? "")))),[],[])
+  const bodies = useLiveQuery(() => db.bodyMeasurements.orderBy("date").reverse().toArray().then(rows => rows.sort((a,b) => (b.date + (b.time ?? "")).localeCompare(a.date + (a.time ?? "")))),[])
   const [useMeasured,setUseMeasured] = useState(false)
   const [suggestion,setSuggestion] = useState<Settings["goals"]>()
   const [suggestedSugar,setSuggestedSugar] = useState<number|null>(null)
   const referenceKeys = ["height_cm","weight_kg","body_fat_percent","bmi","bmr_kcal","waist_cm"] as const
-  const reference = Object.fromEntries(referenceKeys.map(key => [key,bodies.find(row => row[key] != null)])) as Partial<Record<typeof referenceKeys[number],typeof bodies[number]>>
+  const reference = Object.fromEntries(referenceKeys.map(key => [key,bodies?.find(row => row[key] != null)])) as Partial<Record<typeof referenceKeys[number],NonNullable<typeof bodies>[number]>>
   const calculated = energy(draft.age,draft.sex,draft.height,draft.weight,draft.factor)
   const bmr = draft.bmr ?? calculated.bmr
   const tdee = draft.tdee ?? (bmr && bmr > 0 ? Math.round(bmr * draft.factor) : null)
@@ -203,7 +203,7 @@ function Preferences({settings,notify,section}:{settings:Settings,notify:Notify,
         {referenceKeys.map(key => {const row = reference[key];return row && <p key={key} className="muted">{bodyLabels[key]} {fmt(row[key])} · {row.date} · {row.source}</p>})}
         {draft.notes && <p className="muted">健康管理備註　{draft.notes}</p>}
         <label className="check"><input type="checkbox" checked={useMeasured} disabled={!(reference.bmr_kcal?.bmr_kcal || draft.bmr)} onChange={e => setUseMeasured(e.target.checked)}/>採用已確認的 BMR</label>
-        <button type="button" className="button" disabled={draft.plan === '自訂'} onClick={() => {
+        <button type="button" className="button" disabled={!bodies || draft.plan === '自訂'} onClick={() => {
           const formula = energy(draft.age,draft.sex,reference.height_cm?.height_cm ?? draft.height,reference.weight_kg?.weight_kg ?? draft.weight,draft.factor)
           const base = useMeasured ? reference.bmr_kcal?.bmr_kcal ?? draft.bmr : formula.bmr
           if (!base || base <= 0 || (draft.age != null && draft.age < 18)) {notify('請補充成人身高、體重、年齡和性別，或確認測量的 BMR。');return}
@@ -214,7 +214,7 @@ function Preferences({settings,notify,section}:{settings:Settings,notify:Notify,
           const carbs = Math.round((calories - protein * 4 - fat * 9) / 4)
           setSuggestedSugar(Math.floor(calories * .10 / 4))
           setSuggestion({...draft.goals,calories,protein,fat,carbs,saturated_fat:Math.floor(calories*.10/9),fiber:25,sodium:2000})
-        }}>預覽建議目標</button>
+        }}>{bodies ? '預覽建議目標' : '載入身體測量中'}</button>
         {suggestion && <div className="stack"><p className="muted">{useMeasured ? '以確認的 BMR 估算 TDEE' : '以 Mifflin–St Jeor 公式估算 BMR 與 TDEE'}。可先修改以下建議，再確認套用至表單。</p>
           <NutrientFields value={suggestion} change={values => setSuggestion({...suggestion,...values})}/>
           <NumberField label="添加糖參考值（公克）" value={suggestedSugar} change={setSuggestedSugar}/>
