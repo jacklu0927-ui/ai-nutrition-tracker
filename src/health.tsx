@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { ArrowDownToLine, ExternalLink, FlaskConical, HeartPulse, Plus, Scale } from 'lucide-react'
 import {
   activityKeys, activityLabels, bodyKeys, bodyLabels, bodySchema, errorText, fmt, id, appleKeys,
-  names, previewHealthImport, filterRestingEnergy, shortcut, today, total, displayUnit, type Body, type Food, type Settings,
+  names, previewHealthImport, filterRestingEnergy, shortcut, today, now, isBackfilledMeasurement, total, displayUnit, type Body, type Food, type Settings,
 } from './domain'
 import { db, deleteWithPhoto, importHealth, saveWithPhoto, selectDaily } from './db'
 import { DateSwitch, Empty, Field, JsonInput, Modal, Notice, NumberField, PhotoField, Warning, useSubmit, type Notify } from './ui'
@@ -12,7 +12,7 @@ import { LocalPhoto } from './food'
 const round = (n:number) => Math.round(n * 100) / 100
 
 function BodyEditor({initial, date, close, notify}: {initial?:Body, date:string, close:()=>void, notify:Notify}) {
-  const [row,setRow] = useState<Body>(() => initial ?? bodySchema.parse({id:id(), date, time:null, source:'手動輸入', notes:'', calculatedBMI:false, calculatedRatio:false}))
+  const [row,setRow] = useState<Body>(() => initial ?? bodySchema.parse({id:id(), date, time:null, source:'手動輸入', recordedAt:now(), notes:'', calculatedBMI:false, calculatedRatio:false}))
   const patch = (update:Partial<Body>) => setRow(previous => ({...previous,...update}))
   const submit = useSubmit(async () => {
     if (row.calculatedBMI && !(row.height_cm && row.weight_kg)) throw Error('計算 BMI 需要身高與體重')
@@ -63,9 +63,10 @@ function HealthJSON({close,notify}: {close:()=>void,notify:Notify}) {
         try {setParsed(previewHealthImport(raw));setIncludeResting(false);setProblem('')} catch (e) {setProblem(errorText(e))}
       }}/> : <>
         <Notice>查詢期間 {preview.range.start} 至 {preview.range.end}。這批資料會更新 Apple 健康紀錄，可在健康頁查看與本機飲食的差異。</Notice>
+        <p className="muted">靜態能量預設略過。確認其紀錄日期後才勾選；缺少有效日期的項目一律略過。</p>
         <label className="check"><input type="checkbox" checked={includeResting} onChange={e => setIncludeResting(e.target.checked)}/>匯入靜態能量</label>
         {!!parsed?.corrections.length && <details><summary>已辨識的欄位別名</summary><p>{parsed.corrections.join("、")}</p></details>}
-        {!!parsed?.skipped.length && <Notice>略過 {parsed.skipped.length} 筆無效資料。{parsed.skipped.slice(0,5).join('；')}</Notice>}
+        {!!parsed?.skipped.length && <details open><summary>略過 {parsed.skipped.length} 筆或欄位</summary><ul>{parsed.skipped.map((reason,index) => <li key={index}>{reason}</li>)}</ul></details>}
         {possible && <Notice>同日期與來源已有資料，可能重複。匯入會依既有規則更新紀錄。</Notice>}
         {preview.activity_daily.some(row => row.completeness !== "complete" || row.steps == null || row.active_energy_kcal == null) && <Notice>部分活動資料未取得或不完整。</Notice>}
         {(!preview.nutrition_daily.length || !preview.body_measurements.length || !preview.activity_daily.length) && <small className="muted">本次未包含：{[!preview.nutrition_daily.length ? "營養" : "",!preview.body_measurements.length ? "身體測量" : "",!preview.activity_daily.length ? "活動" : ""].filter(Boolean).join("、")}</small>}
@@ -80,10 +81,10 @@ function HealthJSON({close,notify}: {close:()=>void,notify:Notify}) {
   </Modal>
 }
 export function Health({settings,notify,foods}: {settings:Settings,notify:Notify,foods:Food[]}) {
-  const [tab,setTab] = useState((location.hash.endsWith('/apple') || location.hash.endsWith('/import')) ? 'Apple 健康' : '身體數據')
+  const [tab,setTab] = useState(/\/(apple|import|update)$/.test(location.hash) ? 'Apple 健康' : '身體數據')
   const [date,setDate] = useState(today)
   const [source,setSource] = useState('')
-  const [modal,setModal] = useState<{kind:'import'}|{kind:'body',row?:Body}|undefined>(() => location.hash.endsWith('/import') ? {kind:'import'} : undefined)
+  const [modal,setModal] = useState<{kind:'import'|'update'}|{kind:'body',row?:Body}|undefined>(() => location.hash.endsWith('/import') ? {kind:'import'} : location.hash.endsWith('/update') ? {kind:'update'} : undefined)
   const bodies = useLiveQuery(() => db.bodyMeasurements.orderBy('date').reverse().toArray().then(rows => rows.sort((a,b) => (b.date+(b.time ?? "")).localeCompare(a.date+(a.time ?? "")))),[],[])
   const data = useLiveQuery(async () => ({
     nutrition: await db.healthNutritionDaily.where('date').equals(date).toArray(),
@@ -103,10 +104,10 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
       {tab === 'Apple 健康' && <>
         <section className="panel stack"><h2>Apple 健康資料交換</h2>
 
-          <div><a className="quick-link" href={shortcut(settings.readShortcut)}>查詢健康資料<ExternalLink size={17}/></a><button className="quick-link" onClick={() => setModal({kind:"import"})} aria-label="匯入健康 JSON">匯入健康資料<ArrowDownToLine size={17}/></button></div>
-          <p>{last ? '最近匯入 ' + new Date(last.at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}) + ' · ' + last.range.start + ' 至 ' + last.range.end : '尚未匯入 Apple 健康資料'}</p>
+          <button className="button" onClick={() => setModal({kind:"update"})}>更新資料</button>
+          <p>{last ? '最近成功匯入 ' + new Date(last.at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}) + ' · ' + last.range.start + ' 至 ' + last.range.end : '尚未匯入 Apple 健康資料'}</p>
           {last && <details><summary>匯入詳細資訊</summary>
-            {data?.imports.map(batch => <div className="inner-panel stack" key={batch.id}><strong>{batch.range.start} 至 {batch.range.end}</strong><small>{batch.sources.join('、') || '未提供來源'} · {batch.count} 筆 · {new Date(batch.at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})}</small>
+            {data?.imports.map(batch => <div className="inner-panel stack" key={batch.id}><strong>{batch.range.start} 至 {batch.range.end}</strong><small>匯出時間 {batch.exportedAt} · {batch.timezone ?? 'Asia/Taipei'}</small><small>{batch.sources.join('、') || '未提供來源'} · {batch.count} 筆 · {new Date(batch.at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})}</small>
               {batch.approximate && <p className="muted">包含不完整紀錄、來源估算或依指紋去重的資料，結果可能有誤差。</p>}
               {!!batch.unsupported.length && <p>不支援或無法取得　{batch.unsupported.join('、')}</p>}</div>)}
           </details>}
@@ -121,17 +122,21 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
           })}</tbody></table></div>
         </section>
         <section className="panel stack"><h2>當日活動</h2><p className="muted">步數及能量僅供參考。未佩戴 Apple Watch 時，活動資料可能不完整。數值請搭配來源閱讀。</p>
-          <div className="detail-grid">{activityKeys.map(k => <div key={k}><small>{activityLabels[k]}</small><strong>{fmt(a[k]?.[k])}</strong>{a[k] && <small>{a[k]?.source} · {a[k]?.method === 'daily_total' ? '捷徑日總量' : a[k]?.method === 'selected_source' ? '指定來源' : '估算'} · {a[k]?.completeness === 'complete' ? '完整' : a[k]?.completeness === 'partial' ? '部分' : '完整性未知'}</small>}</div>)}</div>
+          <div className="detail-grid">{activityKeys.map(k => <div key={k}><small>{activityLabels[k]}</small><strong>{a[k]?.[k] == null ? '尚無紀錄' : fmt(a[k]?.[k])}</strong>{a[k] && <small>{a[k]?.source} · {a[k]?.method === 'daily_total' ? '捷徑日總量' : a[k]?.method === 'selected_source' ? '指定來源' : '估算'} · {a[k]?.completeness === 'complete' ? '完整' : a[k]?.completeness === 'partial' ? '部分' : '完整性未知'}</small>}</div>)}</div>
         </section>
       </>}
       {tab === '身體數據' && <section className="panel stack">
         <div className="between wrap"><h2>身體測量</h2><button className="button primary" onClick={() => setModal({kind:'body'})}><Plus size={17}/>新增身體數據</button></div>
         {!bodies.length && <Empty icon={<Scale size={22}/>} title="尚無身體測量"/>}
-        {bodies.map(row => <details className="inner-panel" key={row.id} open={row.id === bodies[0]?.id}><summary>{row.date}{row.time ? ' ' + row.time : ''} · {row.source}{row.weight_kg != null ? ' · ' + fmt(row.weight_kg) + ' 公斤' : ''}</summary>
+        {bodies.map(row => <details className="inner-panel" key={row.id} open={row.id === bodies[0]?.id}><summary>{row.date}{isBackfilledMeasurement(row) && '（補登）'}{row.time ? ' ' + row.time : ''} · {row.source}{row.weight_kg != null ? ' · ' + fmt(row.weight_kg) + ' 公斤' : ''}</summary>
           <div className="detail-grid">{(['weight_kg','body_fat_percent','bmi','bmr_kcal',...bodyKeys.filter(key => !['weight_kg','body_fat_percent','bmi','bmr_kcal'].includes(key))] as typeof bodyKeys).filter(k => row[k] != null).map(k => <div key={k}><small>{bodyLabels[k]}{(k === 'bmi' && row.calculatedBMI || k === 'waist_hip_ratio' && row.calculatedRatio) ? ' · 計算值' : ''}</small><strong>{fmt(row[k])}</strong></div>)}</div>
           {row.notes && <p>{row.notes}</p>}<button className="button" onClick={() => setModal({kind:'body',row})}>編輯身體數據</button></details>)}
       </section>}
     </div>
+    {modal?.kind === 'update' && <Modal title="更新資料" close={close}><div className="stack">
+      <a className="quick-link" href={shortcut(settings.readShortcut)}>查詢健康資料<ExternalLink size={17}/></a>
+      <button className="quick-link" onClick={() => setModal({kind:'import'})} aria-label="匯入健康 JSON">匯入健康資料<ArrowDownToLine size={17}/></button>
+    </div></Modal>}
     {modal?.kind === 'import' && <HealthJSON close={close} notify={notify}/>}
     {modal?.kind === 'body' && <BodyEditor initial={modal.row} date={today()} close={close} notify={notify}/>}
   </>

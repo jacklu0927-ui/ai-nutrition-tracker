@@ -1,8 +1,8 @@
 import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { createBackup, importHealth, NutritionDB, restoreBackup, saveFoodBatch, selectDaily } from '../src/db'
-import { newFood, parseFood, parseHealth, states, total } from '../src/domain'
+import { createBackup, importHealth, inspectBackup, NutritionDB, restoreBackup, saveFoodBatch, selectDaily } from '../src/db'
+import { defaults, empty, newFood, parseFood, parseHealth, states, total } from '../src/domain'
 
 let db:NutritionDB
 beforeEach(() => {db = new NutritionDB('test-' + crypto.randomUUID())})
@@ -68,6 +68,22 @@ it('整批匯入碰到重複時回滾，經確認後可另存一筆', async () =
   expect(await db.foodEntries.count()).toBe(2)
   expect(await db.importHistory.count()).toBe(1)
 })
+it('匯入只重設受影響的完成日期，備份及還原保留每日狀態', async () => {
+  const affected = '2026-12-14', historical = '2026-12-13'
+  await db.dailyStatuses.bulkAdd([{date:affected,completed:true},{date:historical,completed:true}])
+  const entries = parseFood('[{"food":"測試","calories":0},{"food":"測試","calories":0}]',affected)
+  await expect(saveFoodBatch(entries,false,db)).rejects.toThrow('重複')
+  expect(await db.dailyStatuses.get(affected)).toEqual({date:affected,completed:true})
+  await expect(saveFoodBatch(entries,true,db)).resolves.toBe(true)
+  expect(await db.dailyStatuses.get(affected)).toEqual({date:affected,completed:false})
+  const backup = await createBackup(true,db)
+  await db.dailyStatuses.clear()
+  await restoreBackup(backup,'replace',db)
+  expect(await db.dailyStatuses.toArray()).toEqual([
+    {date:historical,completed:true}, {date:affected,completed:false},
+  ])
+  expect(await db.foodEntries.count()).toBe(2)
+})
 it('完整照片備份、輕量、合併、覆蓋與驗證失敗回滾', async () => {
   const food = {...newFood(),food:'測試備份',photoId:'photo'}
   await db.photos.add({id:'photo',blob:new Blob(['fixture'],{type:'image/jpeg'})})
@@ -80,11 +96,63 @@ it('完整照片備份、輕量、合併、覆蓋與驗證失敗回滾', async (
   expect((await db.foodEntries.get(food.id))?.photoId).toBeNull()
   expect(await db.photos.count()).toBe(0)
   await restoreBackup(full,'replace',db)
-  expect(await (await db.photos.get('photo'))?.blob.text()).toBe('fixture')
+  const restoredPhoto = await db.photos.get('photo')
+  expect(restoredPhoto && await (await import('../src/db')).photoBlob(restoredPhoto).text()).toBe('fixture')
   const invalid = JSON.parse(full)
   invalid.data.photos = []
   await expect(restoreBackup(JSON.stringify(invalid),'replace',db)).rejects.toThrow()
-  expect(await db.foodEntries.count()).toBe(1)
+  const unchanged = inspectBackup(await createBackup(true,db)).data
+  expect(unchanged).toEqual(inspectBackup(full).data)
+  const collision = JSON.parse(full)
+  collision.data.photos[0].base64 = btoa('changed')
+  collision.data.foodEntries[0].id = 'different-food'
+  await expect(restoreBackup(JSON.stringify(collision),'merge',db)).rejects.toThrow('內容不同')
+  expect(inspectBackup(await createBackup(true,db)).data).toEqual(unchanged)
+  const abortWrite = () => { throw Error('模擬還原寫入失敗') }
+  db.foodEntries.hook('creating',abortWrite)
+  try {
+    await expect(restoreBackup(full,'replace',db)).rejects.toThrow('模擬還原寫入失敗')
+  } finally {
+    db.foodEntries.hook('creating').unsubscribe(abortWrite)
+  }
+  expect(inspectBackup(await createBackup(true,db)).data).toEqual(unchanged)
+})
+
+it('完整備份還原各資料表，舊版備份補齊相容欄位並保留匯出確認狀態', async () => {
+  const date = '2026-12-14', at = date + 'T12:00:00+08:00'
+  await importHealth(batch({
+    body_measurements:[{date,weight_kg:65,bmr_kcal:1400}],
+    activity_daily:[{date,steps:0,active_energy_kcal:null}],
+    samples:[{date,source:'測試來源',metric:'steps',value:0,unit:'步'}],
+  }),db)
+  await saveFoodBatch(parseFood(JSON.stringify({id:'external',food:'測試餐點',date,trans_fat:0})),true,db)
+  const [food] = await db.foodEntries.toArray()
+  await db.foodEntries.update(food.id,{photoId:'photo',exportState:states[3],exportedBefore:true,exportConfirmedAt:at})
+  await db.healthExportHistory.add({id:'confirmed',at,foodId:food.id,state:states[3]})
+  await db.foodTemplates.add({...empty(),id:'favorite',food:'測試收藏',quantity:1,unit:'份',favorite:true,basis:'portion',source:'手動輸入',estimated:false})
+  await db.photos.add({id:'photo',blob:new Blob(['fixture'],{type:'image/jpeg'})})
+  await db.medicalCheckups.add({id:'lab',date,item:'測試健檢',result:'測試結果',unit:'',reference:'',notes:'',photoId:'photo'})
+  await db.dailyStatuses.add({date,completed:true})
+  await db.userSettings.add({...defaults,plan:'維持體重',goals:{...empty(),calories:2000,trans_fat:0},goalsSince:date,bodyOverrides:{height_cm:170},addedSugar:20})
+  const full = await createBackup(true,db)
+  const snapshot = inspectBackup(full).data
+  expect(Object.values(snapshot).every(rows => rows.length > 0)).toBe(true)
+  await db.transaction('rw',db.tables,async () => {await Promise.all(db.tables.map(table => table.clear()))})
+  await restoreBackup(full,'merge',db)
+  expect(inspectBackup(await createBackup(true,db)).data).toEqual(snapshot)
+
+  for (const version of [1,2]) {
+    const legacy = JSON.parse(full)
+    legacy.database_version = version
+    delete legacy.data.foodEntries[0].exportedBefore
+    delete legacy.data.foodEntries[0].exportConfirmedAt
+    delete legacy.data.foodEntries[0].trans_fat
+    delete legacy.data.userSettings[0].addedSugar
+    await restoreBackup(JSON.stringify(legacy),'replace',db)
+    expect(await db.foodEntries.get(food.id)).toMatchObject({exportState:states[3],exportedBefore:true,trans_fat:null})
+    expect(await db.userSettings.get('settings')).toMatchObject({addedSugar:null,goals:{calories:2000}})
+    expect(await db.dailyStatuses.get(date)).toEqual({date,completed:true})
+  }
 })
 it('v1 到 v3 migration 保留飲食、舊匯出確認及照片索引', async () => {
   const legacy = new Dexie(db.name)
@@ -96,4 +164,38 @@ it('v1 到 v3 migration 保留飲食、舊匯出確認及照片索引', async ()
   legacy.close()
   await db.open()
   expect(await db.foodEntries.get(row.id)).toMatchObject({food:'舊資料',externalId:null,exportedBefore:true,trans_fat:null,exportState:states[3]})
+})
+
+it('keeps Taipei activity dates, real zero, and historical snapshots separate', async () => {
+  const {previewHealthImport,filterRestingEnergy,isBackfilledMeasurement,bodySchema} = await import('../src/domain')
+  const raw = JSON.stringify({
+    schema_version:1,type:'apple_health_import',timezone:'Asia/Taipei',exported_at:'2026-12-14T17:00:00Z',
+    range:{start:'2026-12-13',end:'2026-12-15'},
+    activitydaily:[
+      {day:'2026-12-13',stepCount:77}, {date:'2026-12-13',steps:78},
+      {date:'2026-12-14',steps:0,activekcal:5,restingkcal:null,source:'手錶'},
+      {date:'2026-12-14',steps:0,activekcal:5,restingkcal:null,source:'手錶'},
+      {restingkcal:1400},
+      {date:'2026-12-15',resting_kcal:800,source:'手機'},
+    ],
+  })
+  const {batch:preview,skipped} = previewHealthImport(raw)
+  expect(skipped.join(' ')).toContain('欄位衝突')
+  expect(skipped.join(' ')).toContain('日期不明的靜態能量')
+  expect(preview.exported_at).toBe('2026-12-14T17:00:00Z')
+  const filtered = filterRestingEnergy(preview,false)
+  await importHealth(filtered,db)
+  await importHealth(filtered,db)
+  let rows = await db.healthActivityDaily.toArray()
+  expect(rows).toHaveLength(1)
+  expect(selectDaily(rows,['steps','active_energy_kcal','resting_energy_kcal'],'2026-12-14').steps?.steps).toBe(0)
+  expect(selectDaily(rows,['steps','active_energy_kcal','resting_energy_kcal'],'2026-12-14').active_energy_kcal?.active_energy_kcal).toBe(5)
+  expect(selectDaily(rows,['steps','active_energy_kcal','resting_energy_kcal'],'2026-12-14').resting_energy_kcal).toBeNull()
+  expect(selectDaily(rows,['steps'],'2026-12-15').steps).toBeNull()
+  await importHealth(filterRestingEnergy(preview,true),db)
+  rows = await db.healthActivityDaily.toArray()
+  expect(selectDaily(rows,['resting_energy_kcal'],'2026-12-15').resting_energy_kcal?.resting_energy_kcal).toBe(800)
+  expect((await db.healthImportHistory.toArray())[0].timezone).toBe('Asia/Taipei')
+  const body = bodySchema.parse({id:'example',date:'2026-12-14',recordedAt:'2026-12-14T17:00:00Z',notes:'',calculatedBMI:false,calculatedRatio:false})
+  expect(isBackfilledMeasurement(body)).toBe(true)
 })

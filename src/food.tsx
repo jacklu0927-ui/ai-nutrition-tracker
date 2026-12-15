@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Bookmark, Clipboard, Copy, ExternalLink, Pencil, Trash2, Utensils } from 'lucide-react'
 import {
@@ -6,11 +6,17 @@ import {
   nutrition, parseFood, scale, shortcut, sources, states, templateSchema, today, displayUnit,
   type Food, type Settings, type Template,
 } from './domain'
-import { db, deleteWithPhoto, recordExport, saveFoodBatch, saveWithPhoto } from './db'
+import { db, deleteWithPhoto, photoBlob, recordExport, saveFoodBatch, saveWithPhoto } from './db'
+import importPrompt from "../CHATGPT_IMPORT_PROMPT.md?raw"
 import { clipboardWrite } from './files'
 import { Empty, Field, JsonInput, Modal, Notice, NumberField, NutrientFields, PhotoField, Warning, useSubmit, type Notify } from './ui'
 
 const available = (settings: Settings, meal: string) => [...new Set([meal, ...settings.meals.filter(m => !m.hidden).map(m => m.name)])].filter(Boolean)
+function FoodSource({value,change}:{value:string,change:(source:string)=>void}) {
+  const list = useId()
+  return <Field label="資料來源"><input required maxLength={160} list={list} value={value} onChange={e => change(e.target.value)}/>
+    <datalist id={list}>{sources.map(source => <option key={source} value={source}/>)}</datalist></Field>
+}
 type Common = {settings:Settings, close:()=>void, notify:Notify}
 export function FoodEditor({initial, settings, close, notify, persisted = false}: Common & {initial:Food, persisted?:boolean}) {
   const [food, setFood] = useState(initial)
@@ -18,26 +24,25 @@ export function FoodEditor({initial, settings, close, notify, persisted = false}
   const [processing,setProcessing] = useState(false)
   const change = (patch:Partial<Food>) => setFood(previous => ({...previous, ...patch}))
   const submit = useSubmit(async () => {
-    await saveWithPhoto('foodEntries', foodSchema.parse({...food, updatedAt:now()}), photo)
-    notify(persisted ? '飲食紀錄已更新' : '飲食紀錄已儲存')
+    const reopened = await saveWithPhoto('foodEntries', foodSchema.parse({...food, updatedAt:now()}), photo)
+    notify((persisted ? '飲食紀錄已更新' : '飲食紀錄已儲存') + (reopened ? '，請重新確認受影響日期的飲食紀錄。' : ''))
     close()
   })
   return <Modal title={persisted ? "編輯飲食" : "新增飲食"} editor submitId="food-editor" saving={submit.busy || processing} close={() => {if (submit.busy) return; if ((!photo && JSON.stringify(food) === JSON.stringify(initial)) || window.confirm("要放棄尚未儲存的變更嗎？")) close()}}>
     <form className="stack" id="food-editor" onSubmit={submit.submit}>
-      <h3>食物照片</h3>
-      <PhotoField photoId={food.photoId} blob={photo} processing={setProcessing} change={(blob, clear) => {setPhoto(blob); if (clear) change({photoId:null})}}/>
       <Field label="食物名稱"><input required maxLength={160} value={food.food} onChange={e => change({food:e.target.value})} placeholder="例如：無糖豆漿"/></Field>
       <div className="form-grid">
         <Field label="日期"><input required type="date" value={food.date} onChange={e => change({date:e.target.value})}/></Field>
         <Field label="時間（可留空）"><input type="time" value={food.time ?? ''} onChange={e => change({time:e.target.value || null})}/></Field>
-        <Field label="餐別"><select value={food.meal} onChange={e => change({meal:e.target.value})}>{available(settings, food.meal).map(m => <option key={m}>{m}</option>)}</select></Field>
-        <Field label="資料來源"><select value={food.source} onChange={e => change({source:e.target.value as Food['source']})}>{sources.map(s => <option key={s}>{s}</option>)}</select></Field>
+        <Field label="餐別"><select value={food.meal} onChange={e => change({meal:e.target.value})}><option value="">未指定餐別</option>{available(settings, food.meal).map(m => <option key={m}>{m}</option>)}</select></Field>
+        <FoodSource value={food.source} change={source => change({source})}/>
         <NumberField label="份量" value={food.quantity} change={quantity => change({quantity})} positive/>
         <Field label="單位"><input value={food.unit} onChange={e => change({unit:e.target.value})} placeholder="份、g、ml"/></Field>
       </div>
       <div><h3>營養成分</h3><p className="muted">未知可留白，已知為零請填 0。</p></div>
       <NutrientFields value={food} change={change}/>
-      <details className="stack"><summary>更多資訊</summary><label className="check"><input type="checkbox" checked={food.estimated} onChange={e => change({estimated:e.target.checked})}/>營養數值為估算</label><Field label="飲食建議"><textarea rows={2} value={food.advice} onChange={e => change({advice:e.target.value})}/></Field>
+      <details className="stack"><summary>更多資訊</summary><h3>照片附件（選填）</h3>
+      <PhotoField photoId={food.photoId} blob={photo} processing={setProcessing} change={(blob, clear) => {setPhoto(blob); if (clear) change({photoId:null})}}/><label className="check"><input type="checkbox" checked={food.estimated} onChange={e => change({estimated:e.target.checked})}/>營養數值為估算</label><Field label="飲食建議"><textarea rows={2} value={food.advice} onChange={e => change({advice:e.target.value})}/></Field>
       <Field label="備註"><textarea rows={2} value={food.notes} onChange={e => change({notes:e.target.value})}/></Field></details>
       {persisted && <Notice>這裡的變更只會儲存在 App。Apple 健康中的樣本需在 Apple 健康自行管理。</Notice>}
       <Warning message={submit.error}/>
@@ -48,35 +53,54 @@ export function FoodImport({settings, close, notify}:Common) {
   const [raw, setRaw] = useState('')
   const [problem, setProblem] = useState('')
   const [rows, setRows] = useState<Food[]>([])
+  const [pending,setPending] = useState(false)
+  const [copied,setCopied] = useState(false)
   const [allow, setAllow] = useState(false)
   const existing = useLiveQuery(() => db.foodEntries.toArray(), [], [])
   const suspect = rows.map((row, index) => [...existing, ...rows.slice(0, index)].some(r => duplicate(row,r)))
-  const firstMeal = settings.meals.find(m => !m.hidden && m.name === '午餐')?.name ??
-    settings.meals.find(m => !m.hidden)?.name ?? '午餐'
-  const submit = useSubmit(async () => { await saveFoodBatch(rows, allow); notify('已匯入 ' + rows.length + ' 筆飲食'); close() })
-  return <Modal title="匯入飲食 JSON" close={close}>
+  useEffect(() => {
+    if (!pending) return
+    const timer = window.setTimeout(() => {
+      setPending(false)
+      if (!raw.trim()) return
+      try {setRows(parseFood(raw));setAllow(false)}
+      catch (error) {setProblem(errorText(error))}
+    },350)
+    return () => window.clearTimeout(timer)
+  },[pending,raw])
+  const submit = useSubmit(async () => {
+    const reopened = await saveFoodBatch(rows, allow)
+    notify('已匯入 ' + rows.length + ' 筆飲食' + (reopened ? '，請重新確認受影響日期的飲食紀錄。' : ''))
+    close()
+  })
+  return <Modal title="匯入 AI 飲食紀錄" close={close}>
     <div className="stack">
-      <p className="muted">支援 ChatGPT JSON、舊版捷徑格式與多筆陣列。日期未指定時採台灣今天。</p>
-      {rows.length === 0 ? <JsonInput value={raw} change={s => {setRaw(s);setProblem('')}} error={setProblem} run={() => {
-        try {setRows(parseFood(raw, today(), firstMeal));setProblem('');setAllow(false)} catch (e) {setProblem(errorText(e))}
-      }}/> : <form className="stack" onSubmit={submit.submit}>
+      {rows.length === 0 ? <>
+        <p className="muted">貼上 AI 飲食 JSON 或選擇檔案，即可自動預覽。日期未指定時採台灣今天。</p>
+        <JsonInput value={raw} change={value => {setRaw(value);setProblem('');setPending(true)}} error={setProblem}/>
+        <details><summary>AI 營養分析提示詞</summary>
+          <button className="button" type="button" onClick={async () => {try {await clipboardWrite(importPrompt);setCopied(true);setProblem('')} catch (error) {setProblem(errorText(error))}}}>{copied ? '已複製提示詞' : '複製提示詞'}</button>
+          <Field label="可手動複製的提示詞"><textarea className="code" readOnly value={importPrompt} rows={8}/></Field>
+        </details>
+      </> : <form className="stack" onSubmit={submit.submit}>
         <button type="button" className="button" onClick={() => {setRows([]);setAllow(false)}}>返回 JSON</button>
         {rows.map((row, i) => {
           const change = (patch:Partial<Food>) => {setRows(previous => previous.map((r,j) => i === j ? {...r,...patch} : r));setAllow(false)}
           return <section className="inner-panel stack" key={row.id}>
-            <div className="between"><strong>第 {i + 1} 筆</strong><span className="muted">{fmt(row.calories)} {row.calories != null && 'kcal'}</span></div>
+            <div className="between"><strong>第 {i + 1} 筆</strong><span className="muted">{fmt(row.calories)} {row.calories != null && '大卡'}</span></div>
             {suspect[i] && <Notice>發現可能重複的紀錄。</Notice>}
             <Field label="食物名稱"><input required value={row.food} onChange={e => change({food:e.target.value})}/></Field>
             <div className="form-grid">
               <Field label="日期"><input required type="date" value={row.date} onChange={e => change({date:e.target.value})}/></Field>
               <Field label="時間（可留空）"><input type="time" value={row.time ?? ''} onChange={e => change({time:e.target.value || null})}/></Field>
-              <Field label="餐別"><select value={row.meal} onChange={e => change({meal:e.target.value})}>{available(settings,row.meal).map(m => <option key={m}>{m}</option>)}</select></Field>
-              <Field label="資料來源"><select value={row.source} onChange={e => change({source:e.target.value as Food['source']})}>{sources.map(s => <option key={s}>{s}</option>)}</select></Field>
+              <Field label="餐別"><select value={row.meal} onChange={e => change({meal:e.target.value})}><option value="">未指定餐別</option>{available(settings,row.meal).map(m => <option key={m}>{m}</option>)}</select></Field>
+              <FoodSource value={row.source} change={source => change({source})}/>
               <NumberField label="份量" value={row.quantity} change={quantity => change({quantity})} positive/>
               <Field label="單位"><input value={row.unit} onChange={e => change({unit:e.target.value})}/></Field>
             </div>
             <label className="check"><input type="checkbox" checked={row.estimated} onChange={e => change({estimated:e.target.checked})}/>營養數值為估算</label>
-            <details><summary>檢視營養成分</summary><NutrientFields value={row} change={change}/></details>
+            <details open><summary>營養成分</summary><NutrientFields value={row} change={change}/></details>
+            <details open={!!(row.notes || row.advice) || undefined}><summary>備註與飲食建議</summary><Field label="備註"><textarea rows={2} value={row.notes} onChange={e => change({notes:e.target.value})}/></Field><Field label="飲食建議"><textarea rows={2} value={row.advice} onChange={e => change({advice:e.target.value})}/></Field></details>
           </section>
         })}
         {suspect.some(Boolean) && <label className="check"><input type="checkbox" checked={allow} onChange={e => setAllow(e.target.checked)}/>確認可能重複的資料確實另有食用</label>}
@@ -87,10 +111,9 @@ export function FoodImport({settings, close, notify}:Common) {
     </div>
   </Modal>
 }
-export function FoodList({foods, open}: {foods:Food[], open:(row:Food)=>void}) {
+export function FoodList({foods, open, showMeal = true}: {foods:Food[], open:(row:Food)=>void, showMeal?:boolean}) {
   return <div className="food-list">{foods.map(row => <button key={row.id} className="food-row" onClick={() => open(row)}>
-    <span className="food-icon"><Utensils size={17}/></span>
-    <span className="food-meta"><strong>{row.food}</strong><small>{[row.time ?? '時間未填', row.meal, row.quantity == null ? '' : fmt(row.quantity) + ' ' + unitLabel(row.unit), row.estimated ? '估算' : ''].filter(Boolean).join(' · ')}</small></span>
+    <span className="food-meta"><strong>{row.food}</strong><small>{[row.time ?? '時間未填', showMeal && row.meal, row.quantity == null ? '' : fmt(row.quantity) + ' ' + unitLabel(row.unit), row.estimated ? '估算' : ''].filter(Boolean).join(' · ')}</small></span>
     <span className="food-kcal">{row.calories == null ? '未取得' : <>{fmt(row.calories)} <small>kcal</small></>}</span>
   </button>)}</div>
 }
@@ -101,17 +124,52 @@ export function FoodDetails({food, settings, close, edit, copy, favorite, notify
   const [confirmed, setConfirmed] = useState(false)
   const [problem, setProblem] = useState('')
   const [manual, setManual] = useState('')
+  const [copyFailed,setCopyFailed] = useState(false)
   const current = useLiveQuery(() => db.foodEntries.get(food.id), [food.id], food) ?? food
   const photo = useLiveQuery(() => current.photoId ? db.photos.get(current.photoId) : undefined, [current.photoId])
   const previous = current.exportedBefore || current.exportState === states[3]
-  const status = async (state:Food['exportState']) => {
-    try { await recordExport(food.id, state); notify(state) } catch (e) {setProblem(errorText(e))}
-  }
+
   const checkTime = () => {
-    if (!food.time && !confirmed) throw Error('請先確認 Apple 健康樣本時間')
-    return applePayload(current, time)
+    if (!current.time && !confirmed) throw Error('請先確認 Apple 健康樣本時間')
+    return applePayload(current, current.time ?? time)
   }
   const checkDuplicate = () => !previous || window.confirm('這筆飲食曾確認寫入 Apple 健康。再次執行捷徑可能產生重複樣本。確認繼續？')
+  const launch = async () => {
+    await recordExport(food.id,states[2])
+    window.location.href = shortcut(settings.writeShortcut)
+  }
+  const write = useSubmit(async () => {
+    const payload = JSON.stringify(checkTime(),null,2)
+    if (!checkDuplicate()) return
+    setProblem('')
+    setManual(payload)
+    setCopyFailed(false)
+    try {await clipboardWrite(payload)} catch {
+      setCopyFailed(true)
+      setProblem('無法複製到剪貼簿。請先手動複製下方 JSON，再開啟捷徑。')
+      return
+    }
+    await launch()
+  })
+  const manualLaunch = useSubmit(async () => {
+    checkTime()
+    if (!checkDuplicate() || !window.confirm('已手動複製這筆飲食的 JSON？')) return
+    setProblem('')
+    setCopyFailed(false)
+    await launch()
+  })
+  const outcome = async (success:boolean) => {
+    try {
+      await recordExport(food.id,success ? states[3] : states[4])
+      setProblem('')
+      notify(success ? '已確認寫入 Apple 健康' : '已記錄未成功寫入')
+    } catch (error) {setProblem(errorText(error))}
+  }
+  const timestamp = useLiveQuery(async () => {
+    if (current.exportConfirmedAt) return current.exportConfirmedAt
+    const history = await db.healthExportHistory.where('foodId').equals(food.id).toArray()
+    return history.filter(item => item.state === states[3]).map(item=>item.at).sort().at(-1)
+  },[current.exportConfirmedAt,food.id])
   return <Modal title={current.food} close={close}>
     <div className="stack">
       <p className="muted">{[current.date, current.time ?? '時間未填', current.meal, current.source, current.estimated ? '估算值' : ''].filter(Boolean).join(' · ')}</p>
@@ -121,46 +179,45 @@ export function FoodDetails({food, settings, close, edit, copy, favorite, notify
       })}</div>
       {current.quantity != null && <p>份量 {fmt(current.quantity)} {unitLabel(current.unit)}</p>}
       {current.notes && <p>備註　{current.notes}</p>}{current.advice && <p>飲食建議　{current.advice}</p>}
-      {photo && <LocalPhoto blob={photo.blob}/>}
+      {photo && <LocalPhoto blob={photoBlob(photo)}/>}
       <div className="button-row">
         <button className="button" onClick={edit}><Pencil size={16}/>編輯</button>
         <button className="button" onClick={copy}><Copy size={16}/>複製飲食</button>
         <button className="button" onClick={favorite}><Bookmark size={16}/>收藏</button>
         <button className="button danger" onClick={async () => {
           if (!window.confirm('刪除這筆本機飲食？Apple 健康中的樣本需另外管理。')) return
-          try {await deleteWithPhoto('foodEntries', food.id);notify('已刪除飲食');close()} catch (e) {setProblem(errorText(e))}
+          try {
+            const reopened = await deleteWithPhoto('foodEntries', food.id)
+            notify('已刪除飲食' + (reopened ? '，請重新確認受影響日期的飲食紀錄。' : ''))
+            close()
+          } catch (e) {setProblem(errorText(e))}
         }}><Trash2 size={16}/>刪除</button>
       </div>
       <section className="inner-panel stack">
-        <div className="between"><h3>Apple 健康匯出</h3><span className="pill">{current.exportState}</span></div>
-        <p className="muted">先複製 JSON，再開啟捷徑。請到 Apple 健康檢查樣本後回報結果。</p>
-        {previous && <Notice>這筆曾確認寫入。再次執行捷徑可能建立重複的營養樣本。</Notice>}
-        {!food.time && <><Field label="Apple 健康樣本時間"><input type="time" value={time} onChange={e => {setTime(e.target.value);setConfirmed(false);setManual('')}}/></Field>
-          <label className="check"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)}/>確認使用此樣本時間</label></>}
-        <div className="button-row">
-          <button className="button" onClick={async () => {
-            try {
-              const payload = JSON.stringify(checkTime(), null, 2)
-              if (!checkDuplicate()) return
-              setManual(payload);setProblem('')
-              await clipboardWrite(payload)
-              await status(states[1])
-            } catch (e) {setProblem(errorText(e))}
-          }}><Clipboard size={16}/>複製 Apple 健康 JSON</button>
-          <button className="button" onClick={() => {
-            try {
-              checkTime()
-              if (!checkDuplicate()) return
-              if ((current.exportState === states[0] || current.exportState === states[3] || current.exportState === states[4]) &&
-                !window.confirm('請確認剪貼簿中已複製這次要寫入的飲食 JSON。')) return
-              void status(states[2])
-              window.location.href = shortcut(settings.writeShortcut)
-            } catch (e) {setProblem(errorText(e))}
-          }}><ExternalLink size={16}/>開啟 {settings.writeShortcut}</button>
-          <button className="button" onClick={() => {if (window.confirm('已在 Apple 健康查到這筆飲食的樣本？')) void status(states[3])}}>確認已成功寫入</button>
-          <button className="button danger" onClick={() => void status(states[4])}>回報寫入失敗</button>
-        </div>
-        {manual && <Field label="匯出 JSON（可手動複製）"><textarea className="code" rows={5} readOnly value={manual} onFocus={e => e.currentTarget.select()}/></Field>}
+        <div className="between"><h3>Apple 健康</h3><span className="pill">{current.exportState === states[3] ? '已確認寫入 Apple 健康' : current.exportState}</span></div>
+        {timestamp && <p className="muted">上次確認：{new Date(timestamp).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})}</p>}
+        {previous && <Notice>這筆曾確認寫入。再次寫入可能造成重複紀錄；編輯或刪除本機紀錄後，請到 Apple 健康手動處理對應樣本。</Notice>}
+        {!current.time && <><Field label="Apple 健康樣本時間"><input type="time" value={time} onChange={e => {setTime(e.target.value);setConfirmed(false);setManual('');setCopyFailed(false)}}/></Field>
+          <label className="check"><input type="checkbox" checked={confirmed} onChange={e => {setConfirmed(e.target.checked);setManual('');setCopyFailed(false)}}/>確認使用此樣本時間</label></>}
+        <button className="button primary" disabled={write.busy || manualLaunch.busy} onClick={() => void write.submit()}>寫入 Apple 健康</button>
+        {current.exportState === states[2] && <div className="stack">
+          <Notice>請在 Apple 健康核對這筆飲食。已成功寫入嗎？</Notice>
+          <div className="button-row">
+            <button className="button" onClick={() => void outcome(true)}>確認已成功寫入</button>
+            <button className="button" onClick={() => void outcome(false)}>回報未寫入</button>
+          </div>
+          <a className="button" href={shortcut(settings.writeShortcut)} onClick={event => {
+            if (!window.confirm('請確認剪貼簿仍是這筆飲食的 JSON。重新執行可能造成重複紀錄，確定繼續？')) event.preventDefault()
+          }}>捷徑未開啟？重新開啟捷徑</a>
+        </div>}
+        <details open={copyFailed || undefined}><summary>其他操作</summary>
+          <button className="button" type="button" onClick={() => {
+            try {setManual(JSON.stringify(checkTime(),null,2));setProblem('')} catch (error) {setProblem(errorText(error))}
+          }}>顯示手動複製 JSON</button>
+          {manual && <Field label="匯出 JSON（可手動複製）"><textarea className="code" rows={5} readOnly value={manual} onFocus={e => e.currentTarget.select()}/></Field>}
+          {manual && <button className="button" disabled={manualLaunch.busy} onClick={() => void manualLaunch.submit()}>已手動複製，開啟捷徑</button>}
+        </details>
+        <Warning message={write.error || manualLaunch.error}/>
       </section>
       <Warning message={problem}/>
     </div>
@@ -177,7 +234,7 @@ export function LocalPhoto({blob}:{blob:Blob}) {
 }
 export function duplicateFood(food:Food, date = today()): Food {
   return {...food, id:id(), date, time:null, source:'歷史紀錄', createdAt:now(), updatedAt:now(),
-    exportState:states[0], exportedBefore:false, externalId:null}
+    exportState:states[0], exportedBefore:false, exportConfirmedAt:undefined, externalId:null}
 }
 
 export function FoodLibrary({date, close, choose, notify, initial}: {
@@ -209,7 +266,7 @@ export function FoodLibrary({date, close, choose, notify, initial}: {
         <Field label="常用食物名稱"><input required value={draft.food} onChange={e => patch({food:e.target.value})}/></Field>
         <div className="form-grid">
           <Field label="標示基準"><select value={draft.basis} onChange={e => patch({basis:e.target.value as Template['basis']})}><option value="portion">每份／指定份量</option><option value="100g">每 100 g</option><option value="100ml">每 100 ml</option></select></Field>
-          <Field label="來源"><select value={draft.source} onChange={e => patch({source:e.target.value as Template['source']})}>{sources.map(s => <option key={s}>{s}</option>)}</select></Field>
+          <FoodSource value={draft.source} change={source => patch({source})}/>
           {draft.basis === 'portion' && <><NumberField label="標示份量" value={draft.quantity} positive change={v => patch({quantity:v ?? 0})}/>
             <Field label="標示單位"><input required value={draft.unit} onChange={e => patch({unit:e.target.value})}/></Field></>}
         </div>
@@ -233,7 +290,7 @@ export function FoodLibrary({date, close, choose, notify, initial}: {
           </div>
           {active?.id === t.id && <div className="stack"><NumberField label={'食用份量（' + t.unit + '）'} positive value={quantity} change={setQuantity}/>
             <button className="button primary" onClick={() => {
-              try {choose({...newFood(date), ...scale(t,t.quantity,quantity ?? 0), food:t.food, unit:t.unit,
+              try {choose({...newFood(date,''), ...scale(t,t.quantity,quantity ?? 0), food:t.food, unit:t.unit,
                 quantity, source:t.source, estimated:t.estimated})} catch (e) {setProblem(errorText(e))}
             }}>換算並建立飲食</button></div>}
         </div>)}

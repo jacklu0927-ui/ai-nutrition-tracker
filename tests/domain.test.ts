@@ -109,3 +109,62 @@ it('phase two preserves legacy trans fat null and detects conflicting Health ali
   expect(conflict.batch.nutrition_daily).toHaveLength(0)
   expect(conflict.batch.body_measurements).toHaveLength(1)
 })
+
+it('selects the newest positive measurement independently and preserves legacy manual settings', async () => {
+  const {bodySchema,latestGoalMeasurements,goalBodyOverrides,defaults} = await import('../src/domain')
+  const row = (date:string, values:Record<string,unknown>) => bodySchema.parse({id:date,date,source:'測試',notes:'',calculatedBMI:false,calculatedRatio:false,...values})
+  const prior = row('2026-12-13',{height_cm:172,weight_kg:70,lean_mass_kg:50,bmi:23})
+  const latest = row('2026-12-14',{height_cm:0,weight_kg:69,body_fat_percent:22,bmr_kcal:1500})
+  const selected = latestGoalMeasurements([prior,latest])
+  expect(selected.height_cm?.height_cm).toBe(172)
+  expect(selected.weight_kg?.weight_kg).toBe(69)
+  expect(selected.body_fat_percent?.body_fat_percent).toBe(22)
+  expect(selected.bmi?.bmi).toBe(23)
+  expect(selected.bmr_kcal?.bmr_kcal).toBe(1500)
+  expect(selected.lean_mass_kg?.lean_mass_kg).toBe(50)
+  expect(latestGoalMeasurements([prior]).body_fat_percent).toBeUndefined()
+  expect(goalBodyOverrides({...defaults,height:175})).toEqual({height_cm:175})
+  expect(goalBodyOverrides({...defaults,height:175,bodyOverrides:{}})).toEqual({})
+})
+
+it('uses BMR priority, optional manual TDEE and dated nutrition goals', async () => {
+  const {energyEstimate,suggestNutrition,activeGoal} = await import('../src/nutrition-goals')
+  const {defaults,bodySchema} = await import('../src/domain')
+  const body = bodySchema.parse({id:'fixture',date:'2026-12-13',source:'測試',bmr_kcal:1500,notes:'',calculatedBMI:false,calculatedRatio:false})
+  const settings = {...defaults,age:32,sex:'男' as const}
+  expect(energyEstimate(settings,172,70,1600,body)).toMatchObject({bmr:1600,tdee:1920,source:'手動設定'})
+  expect(energyEstimate({...settings,factor:1.55},null,null,null,body)).toMatchObject({bmr:1500,tdee:2325,measurement:body})
+  expect(energyEstimate(settings,172,70,null,undefined)).toMatchObject({bmr:1620,tdee:1944})
+  expect(energyEstimate(settings,null,70,null,undefined)).toMatchObject({bmr:null,tdee:null})
+  expect(energyEstimate({...settings,tdee:2150},null,null,null,body).tdee).toBe(2150)
+  const e = energyEstimate(settings,172,70,null,undefined)
+  expect(suggestNutrition('單純飲食紀錄',e)).toBeNull()
+  const maintenance = suggestNutrition('維持體重',e)!
+  expect(suggestNutrition('溫和減脂',e)!.calories).toBeLessThan(maintenance.calories!)
+  expect(suggestNutrition('增肌',e)!.calories).toBeGreaterThan(maintenance.calories!)
+  expect(Math.abs(maintenance.calories! - (maintenance.protein!*4 + maintenance.carbs!*4 + maintenance.fat!*9))).toBeLessThanOrEqual(2)
+  expect(maintenance.sugar).toBeNull()
+  const saved = {...settings,plan:'維持體重' as const,goals:maintenance,goalsSince:'2026-12-15'}
+  expect(activeGoal(saved,'calories','2026-12-14')).toBeNull()
+  expect(activeGoal(saved,'calories','2026-12-15')).toBe(1944)
+})
+
+it('imports AI provenance, legacy fields and fenced batches without inventing nutrition', () => {
+  const fence = String.fromCharCode(96).repeat(3)
+  const payload = JSON.stringify([
+    {name:'測試名稱',source:'Gemini',estimated:true,trans_fat:null,protein:0,notes:'來自標示'},
+    {food:'測試品項',source:'Claude',estimated:false,calories:100},
+    {food:'舊版來源',source:'ChatGPT 估算'},
+  ])
+  const rows = parseFood(fence+'json\n'+payload+'\n'+fence,'2026-12-14')
+  expect(rows.map(row => row.source)).toEqual(['Gemini','Claude','ChatGPT 估算'])
+  expect(rows[0]).toMatchObject({food:'測試名稱',protein:0,trans_fat:null,calories:null,notes:'來自標示'})
+  expect(rows[1].estimated).toBe(false)
+  expect(parseFood('{"food":"通用"}')[0].source).toBe('AI 估算')
+  expect(() => parseFood('{ invalid')).toThrow('JSON 語法錯誤')
+  expect(() => parseFood('{}')).toThrow('缺少食物名稱')
+  expect(() => parseFood('{"food":"茶","date":"2026-13-40"}')).toThrow('日期或時間格式錯誤')
+  expect(() => parseFood('{"food":"茶","protein":-2}')).toThrow('非負數字')
+  expect(() => parseFood('{"food":"茶","unit":50}')).toThrow('單位不合法')
+  expect(() => parseFood('[null]')).toThrow('不支援的資料格式')
+})

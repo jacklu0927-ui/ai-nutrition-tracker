@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { CalendarDays, Camera, ChevronLeft, ChevronRight, ClipboardPaste, FileJson, ImagePlus, X } from 'lucide-react'
-import { db } from './db'
+import { CalendarDays, ChevronLeft, ChevronRight, ClipboardPaste, FileJson, ImagePlus, X } from 'lucide-react'
+import { db, photoBlob } from './db'
 import { errorText, keys, names, num, recent, shift, today, displayUnit, technicalDetails, type Nutrition, type Range } from './domain'
 import { clipboardRead, compress, readFile } from './files'
 
@@ -36,21 +36,29 @@ export function DateSwitch({date, change, centered = false}: {date:string, chang
     {date !== today() && <button type="button" className="button compact" onClick={() => change(today())}>今天</button>}
   </div>
 }
-export function RangePicker({range, change, forExport = false}: {range:Range, change:(r:Range)=>void, forExport?:boolean}) {
-  const presets = forExport ? [['今日', 1, today()], ['昨日', 1, shift(today(), -1)], ['最近 7 天', 7, today()], ['最近 30 天', 30, today()]] as const
-    : [['最近 7 天', 7, today()], ['最近 30 天', 30, today()], ['最近 90 天', 90, today()]] as const
-  return <div className="range-picker">
+export type RangePreset = 7 | 30 | 90 | 'custom'
+export function RangePicker({range, change, forExport = false, selection}: {
+  range:Range, change:(r:Range)=>void, forExport?:boolean,
+  selection?:{preset:RangePreset, today:string, change:(preset:RangePreset)=>void},
+}) {
+  const endDate = selection?.today ?? today()
+  const presets = forExport ? [['今日', 1, endDate], ['昨日', 1, shift(endDate, -1)], ['最近 7 天', 7, endDate], ['最近 30 天', 30, endDate]] as const
+    : [['最近 7 天', 7, endDate], ['最近 30 天', 30, endDate], ['最近 90 天', 90, endDate]] as const
+  return <div className={selection ? 'range-picker trend-range' : 'range-picker'}>
     <div className="segments">{presets.map(([label, n, end]) => {
       const preset = recent(n, end)
-      return <button type="button" key={label} aria-pressed={preset.start === range.start && preset.end === range.end} onClick={() => change(preset)}>{label}</button>
-    })}</div>
-    <div className="form-grid">
-      <Field label="開始日期"><input type="date" value={range.start} onChange={e => e.target.value && change({...range, start:e.target.value})}/></Field>
-      <Field label="結束日期"><input type="date" value={range.end} onChange={e => e.target.value && change({...range, end:e.target.value})}/></Field>
-    </div>
+      return <button type="button" key={label} aria-pressed={selection ? selection.preset === n : preset.start === range.start && preset.end === range.end} onClick={() => {
+        if (selection && n !== 1) selection.change(n)
+        else change(preset)
+      }}>{label}</button>
+    })}{selection && <button type="button" aria-pressed={selection.preset === 'custom'} onClick={() => selection.change('custom')}>自訂範圍</button>}</div>
+    {(!selection || selection.preset === 'custom') && <div className="form-grid">
+      <Field label="開始日期"><input type="date" value={range.start} onChange={e => change({...range, start:e.target.value || (selection ? '' : range.start)})}/></Field>
+      <Field label="結束日期"><input type="date" value={range.end} onChange={e => change({...range, end:e.target.value || (selection ? '' : range.end)})}/></Field>
+    </div>}
   </div>
 }
-export function JsonInput({value, change, error, run}: {value:string, change:(s:string)=>void, error:Notify, run:()=>void}) {
+export function JsonInput({value, change, error, run}: {value:string, change:(s:string)=>void, error:Notify, run?:()=>void}) {
   return <>
     <div className="button-row">
       <button type="button" className="button" onClick={async () => {try { change(await clipboardRead()) } catch (e) { error(errorText(e)) }}}><ClipboardPaste size={16}/>讀取剪貼簿</button>
@@ -60,7 +68,7 @@ export function JsonInput({value, change, error, run}: {value:string, change:(s:
       }}/></label>
     </div>
     <Field label="貼上 JSON"><textarea rows={8} spellCheck={false} className="code" value={value} onChange={e => change(e.target.value)} placeholder="{ … }"/></Field>
-    <button type="button" className="button primary" onClick={run}>預覽匯入</button>
+    {run && <button type="button" className="button primary" onClick={run}>預覽匯入</button>}
   </>
 }
 export function Warning({message}: {message:string}) { return message ? <p role="alert" className="warning">{message}{technicalDetails(message) && <span className="warning-details"><button type="button" className="button plain" onClick={e => {const detail=e.currentTarget.nextElementSibling;if (detail instanceof HTMLElement) detail.hidden = !detail.hidden}}>技術詳細資訊</button><code hidden>{technicalDetails(message)}</code></span>}</p> : null }
@@ -86,7 +94,7 @@ export function PhotoField({photoId, blob, change, processing}: {
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
-    const image = blob ?? existing?.blob
+    const image = blob ?? (existing && photoBlob(existing))
     const url = image ? URL.createObjectURL(image) : ''
     setUrl(url)
     return () => { if (url) URL.revokeObjectURL(url) }
@@ -102,7 +110,6 @@ export function PhotoField({photoId, blob, change, processing}: {
     {url && <img className="photo-preview" src={url} alt="本機照片預覽"/>}
     <div className="button-row">
       <label className="button file-control"><ImagePlus size={17}/>相簿<input type="file" disabled={busy} aria-label="相簿" accept="image/*" onChange={e => void load(e.target.files?.[0])}/></label>
-      <label className="button file-control"><Camera size={17}/>相機<input type="file" disabled={busy} aria-label="相機" accept="image/*" capture="environment" onChange={e => void load(e.target.files?.[0])}/></label>
       {(photoId || blob) && <button type="button" className="button" disabled={busy} onClick={() => change(undefined, true)}>移除照片</button>}
     </div>
     {busy && <span className="muted" role="status">正在壓縮照片</span>}

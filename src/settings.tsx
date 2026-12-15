@@ -2,9 +2,11 @@ import { useLiveQuery } from "dexie-react-hooks"
 import { useState } from 'react'
 import { ArrowDown, ArrowUp, BookOpen, Database, Download, Monitor, Moon, Settings2, Sun, Trash2 } from 'lucide-react'
 import {
-  bodyLabels, daysIn, energy, errorText, factors, fmt, keys, names, now, recent, settingsSchema, today, total, displayUnit,
+  bodyLabels, daysIn, errorText, factors, fmt, keys, names, now, recent, settingsSchema, today, total, displayUnit,
+  goalBodyKeys, goalBodyOverrides, latestGoalMeasurements, type GoalBodyKey,
   type Range, type Settings,
 } from './domain'
+import { activeGoal, energyEstimate, suggestNutrition } from './nutrition-goals'
 import { clearDatabase, createBackup, db, inspectBackup, markBackup, MAX_BACKUP, restoreBackup } from './db'
 import { clipboardWrite, csv, download, readFile } from './files'
 import { Field, Modal, Notice, NumberField, NutrientFields, RangePicker, Warning, useSubmit, type Notify } from './ui'
@@ -21,7 +23,7 @@ function chineseCsv(rows: Record<string,unknown>[]) {
 }
 function doubleConfirm(first:string, second:string) {return window.confirm(first) && window.confirm(second)}
 function Storage({settings,notify,analysis}: {settings:Settings,notify:Notify,analysis:()=>void}) {
-  const [file,setFile] = useState<{name:string,raw:string,createdAt:string,count:number}>()
+  const [file,setFile] = useState<{name:string,raw:string,createdAt:string,count:number,hasPhotos:boolean}>()
   const [storage,setStorage] = useState('')
   const [mode,setMode] = useState<'merge'|'replace'>('merge')
   const [problem,setProblem] = useState('')
@@ -59,19 +61,20 @@ function Storage({settings,notify,analysis}: {settings:Settings,notify:Notify,an
         const selected = e.currentTarget.files?.[0];e.currentTarget.value = '';setFile(undefined)
         if (selected) void run(async () => {
           const raw = await readFile(selected,MAX_BACKUP), parsed = inspectBackup(raw)
-          setFile({name:selected.name,raw,createdAt:parsed.created_at,count:Object.values(parsed.data).reduce((sum,rows) => sum + rows.length,0)})
+          setFile({name:selected.name,raw,createdAt:parsed.created_at,count:Object.values(parsed.data).reduce((sum,rows) => sum + rows.length,0),hasPhotos:parsed.data.photos.length > 0})
         })
       }}/></label>
       {file && <div className="inner-panel stack"><strong>{file.name}</strong><small>建立於 {new Date(file.createdAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})} · {file.count} 筆資料</small>
         <Field label="還原模式"><select value={mode} onChange={e => setMode(e.target.value as typeof mode)}><option value="merge">合併資料（現有主鍵優先）</option><option value="replace">完整覆蓋</option></select></Field>
         <button className="button primary" disabled={busy} onClick={() => {
-          if (mode === 'replace' && !doubleConfirm('完整覆蓋將清除目前資料。請先下載現有備份。確定繼續？','第二次確認：以選定備份覆蓋所有本機資料？')) return
+          const photoWarning = file.hasPhotos ? '' : '此備份沒有照片，覆蓋後現有照片會移除。'
+          if (mode === 'replace' && !doubleConfirm('完整覆蓋將清除目前資料。' + photoWarning + '請先下載現有備份。確定繼續？','第二次確認：以選定備份覆蓋所有本機資料？')) return
           void run(async () => {await restoreBackup(file.raw,mode);setFile(undefined);notify('備份已還原')})
         }}>還原備份</button></div>}
     </section>
     <section className="panel stack"><h2>資料匯出</h2><div className="button-row">
       <button className="button" disabled={busy} onClick={() => void exportCSV('food')}>飲食 CSV</button><button className="button" disabled={busy} onClick={() => void exportCSV('health')}>健康數據 CSV</button>
-      <button className="button primary" onClick={analysis}>匯出給 ChatGPT 分析</button>
+      <button className="button primary" onClick={analysis}>匯出供 AI 分析</button>
     </div></section>
     <section className="panel stack"><h2>儲存空間</h2><div className="button-row">
       <button className="button" disabled={busy} onClick={() => void run(async () => {
@@ -113,10 +116,10 @@ function AnalysisExport({close,settings,notify}:{close:()=>void,settings:Setting
         nutrition:(await db.healthNutritionDaily.where('date').between(range.start,range.end,true,true).toArray()).map(({id: _id,...row}) => row),
         activity:(await db.healthActivityDaily.where('date').between(range.start,range.end,true,true).toArray()).map(({id: _id,...row}) => row),
       } : undefined
-      return {schema_version:1, type:'nutrition_analysis', timezone:'Asia/Taipei',range,goals:settings.goals,daily,body,apple}
+      return {schema_version:1, type:'nutrition_analysis', timezone:'Asia/Taipei',range,goals:Object.fromEntries(keys.map(key => [key,activeGoal(settings,key,today())])),goal_reference_date:today(),daily,body,apple}
     })
     const summary = ['飲食與健康摘要',range.start + ' 至 ' + range.end,
-      ...Object.entries(data.goals).filter(([,v]) => v != null).map(([k,v]) => names[k as keyof typeof names] + '設定值 ' + fmt(v)),
+      ...Object.entries(data.goals).filter(([,v]) => v != null).map(([k,v]) => names[k as keyof typeof names] + '目前設定（' + data.goal_reference_date + '） ' + fmt(v)),
       ...(data.daily ?? []).flatMap(d => ['\n' + d.date + ' · ' + d.status, ...keys.map(k => names[k] + ' ' + (d.totals[k] == null ? '未取得' : fmt(d.totals[k]) + ' ' + displayUnit(k))),
         ...d.entries.map(r => r.meal + '　' + r.food + (r.estimated ? '（估算）' : ''))]),
       ...([['身體數據',data.body],['Apple 健康營養',data.apple?.nutrition],['Apple 健康活動',data.apple?.activity]] as const).flatMap(([title,rows]) => rows ? ['\n' + title,...rows.map(r =>
@@ -131,7 +134,7 @@ function AnalysisExport({close,settings,notify}:{close:()=>void,settings:Setting
     setPreview({json:JSON.stringify(data,null,2),summary,table})
   })
   const [problem,setProblem] = useState('')
-  return <Modal title="匯出給 ChatGPT 分析" close={close}>
+  return <Modal title="匯出供 AI 分析" close={close}>
     <div className="stack"><RangePicker range={range} change={r => {setRange(r);setPreview(undefined)}} forExport/>
       <div className="button-row">{(['food','body','apple'] as const).map((key,i) => <label className="check" key={key}><input type="checkbox" checked={types[key]} onChange={e => {setTypes({...types,[key]:e.target.checked});setPreview(undefined)}}/>{['飲食','身體數據','Apple 健康'][i]}</label>)}</div>
       <Notice>匯出內容由你自行保管或分享。照片不會包含在分析匯出中。分享前請檢查名稱、備註與健康資料。</Notice>
@@ -146,37 +149,87 @@ function AnalysisExport({close,settings,notify}:{close:()=>void,settings:Setting
           <button className="button" onClick={() => download('ai-nutrition-analysis-' + today() + '.csv',preview.table,'text/csv')}>下載 CSV</button>
         </div>
       </>}
-      <details><summary>ChatGPT 分析提示詞</summary><pre className="preview-text">{analysisPrompt}</pre></details>
+      <details><summary>AI 飲食歷史分析提示詞</summary><pre className="preview-text">{analysisPrompt}</pre></details>
       <Warning message={make.error || problem}/>
     </div>
   </Modal>
 }
 
 function Preferences({settings,notify,section}:{settings:Settings,notify:Notify,section:Section}) {
-  const [draft,setDraft] = useState(settings)
+  const [edits,setEdits] = useState<Partial<Settings>>({})
+  const draft = {...settings,...edits}
   const [guide,setGuide] = useState<'shortcuts'|'import'>()
-  const patch = (value:Partial<Settings>) => setDraft(previous => ({...previous,...value}))
-  const save = useSubmit(async () => {
-    const validated = settingsSchema.parse(draft)
+  const patch = (value:Partial<Settings>) => setEdits(previous => ({...previous,...value}))
+  const persist = async (candidate:Settings) => {
+    const validated = settingsSchema.parse(candidate)
     await db.transaction('rw',db.userSettings,async () => {
       const current = await db.userSettings.get('settings') ?? settings
       const patch = section === '外觀與捷徑' ? {theme:validated.theme,writeShortcut:validated.writeShortcut,readShortcut:validated.readShortcut}
         : section === '餐別' ? {meals:validated.meals}
-        : {age:validated.age,sex:validated.sex,height:validated.height,weight:validated.weight,factor:validated.factor,bmr:validated.bmr,tdee:validated.tdee,plan:validated.plan,goals:validated.goals,addedSugar:validated.addedSugar,notes:validated.notes}
-      await db.userSettings.put({...current,...patch})
+        : {age:validated.age,sex:validated.sex,height:validated.height,weight:validated.weight,factor:validated.factor,bmr:validated.bmr,tdee:validated.tdee,plan:validated.plan,goals:validated.goals,addedSugar:validated.addedSugar,notes:validated.notes,bodyOverrides:validated.bodyOverrides}
+      const changedGoals = section === '營養目標' && (validated.plan !== current.plan || keys.some(key => validated.goals[key] !== current.goals[key]) || validated.addedSugar !== current.addedSugar)
+      await db.userSettings.put({...current,...patch,...(changedGoals ? {goalsSince:today()} : {})})
     })
     notify('設定已儲存')
+  }
+  const save = useSubmit(() => persist(draft))
+  const reference = useLiveQuery(async () => latestGoalMeasurements(await db.bodyMeasurements.toArray()),[])
+  const [view,setView] = useState<"current"|"suggested">("current")
+  const [editingGoals,setEditingGoals] = useState(false)
+  const [editingBody,setEditingBody] = useState(false)
+  const [previewEdits,setPreviewEdits] = useState<{basis:string,values:Partial<Settings['goals']>}>()
+  const overrides = goalBodyOverrides(draft)
+  const reading = (key:GoalBodyKey) => Object.hasOwn(overrides,key) ? overrides[key] ?? null : reference?.[key]?.[key] ?? null
+  const setReading = (key:GoalBodyKey,value:number|null) => patch({bodyOverrides:{...overrides,[key]:value}})
+  const restoreReading = (key:GoalBodyKey) => {
+    const next = {...overrides}
+    delete next[key]
+    patch({bodyOverrides:next})
+  }
+  const estimate = energyEstimate(draft,reading('height_cm'),reading('weight_kg'),
+    Object.hasOwn(overrides,'bmr_kcal') ? overrides.bmr_kcal ?? null : null, reference?.bmr_kcal)
+  const suggested = suggestNutrition(draft.plan,estimate)
+  const basis = JSON.stringify([draft.plan,draft.factor,estimate.bmr,estimate.tdee,reading('weight_kg'),reading('height_cm')])
+  const preview = suggested && {...suggested,sugar:draft.goals.sugar,...(previewEdits?.basis === basis ? previewEdits.values : {})}
+  const showingSuggestion = view === 'suggested' && preview != null
+  const listed = showingSuggestion ? preview : draft.goals
+  const modeNeedsEnergy = draft.plan !== '單純飲食紀錄' && draft.plan !== '自訂'
+  const missing = estimate.bmr == null ? [
+    draft.age == null || draft.age < 18 ? '成人年齡' : '',
+    draft.sex === '未設定' ? '性別' : '',
+    !reading('height_cm') ? '身高' : '',
+    !reading('weight_kg') ? '體重' : '',
+  ].filter(Boolean) : []
+  const needsInput = modeNeedsEnergy && !suggested && (estimate.tdee == null || draft.plan === '溫和減脂')
+  const sourceGroups = new Map<string,string[]>()
+  for (const key of goalBodyKeys) {
+    const row = reference?.[key]
+    const source = Object.hasOwn(overrides,key) && (key !== 'bmr_kcal' || overrides[key] != null)
+      ? '手動設定' : row ? row.date + ' · ' + row.source : '尚無測量紀錄'
+    sourceGroups.set(source,[...(sourceGroups.get(source) ?? []),bodyLabels[key]])
+  }
+  const saveGoals = useSubmit(async () => {
+    await persist({...draft,goals:listed})
+    setEdits({})
+    setPreviewEdits(undefined)
+    setEditingGoals(false)
+    setEditingBody(false)
+    setView('current')
   })
-  const bodies = useLiveQuery(() => db.bodyMeasurements.orderBy("date").reverse().toArray().then(rows => rows.sort((a,b) => (b.date + (b.time ?? "")).localeCompare(a.date + (a.time ?? "")))),[])
-  const [useMeasured,setUseMeasured] = useState(false)
-  const [suggestion,setSuggestion] = useState<Settings["goals"]>()
-  const [suggestedSugar,setSuggestedSugar] = useState<number|null>(null)
-  const referenceKeys = ["height_cm","weight_kg","body_fat_percent","bmi","bmr_kcal","waist_cm"] as const
-  const reference = Object.fromEntries(referenceKeys.map(key => [key,bodies?.find(row => row[key] != null)])) as Partial<Record<typeof referenceKeys[number],NonNullable<typeof bodies>[number]>>
-  const calculated = energy(draft.age,draft.sex,draft.height,draft.weight,draft.factor)
-  const bmr = draft.bmr ?? calculated.bmr
-  const tdee = draft.tdee ?? (bmr && bmr > 0 ? Math.round(bmr * draft.factor) : null)
-  return <form className="panel stack" onSubmit={save.submit}>
+  const cancelGoals = () => {
+    setEdits({})
+    setPreviewEdits(undefined)
+    setEditingGoals(false)
+    setEditingBody(false)
+    setView('current')
+  }
+  const showSuggestion = () => setView('suggested')
+  const editReading = (key:GoalBodyKey,value:number|null) => {setReading(key,value);showSuggestion()}
+  const identityFields = <>
+    <NumberField label="年齡（歲）" positive value={draft.age} change={age => {patch({age});showSuggestion()}}/>
+    <Field label="性別（公式係數）"><select value={draft.sex} onChange={e => {patch({sex:e.target.value as Settings['sex']});showSuggestion()}}><option>未設定</option><option>男</option><option>女</option></select></Field>
+  </>
+  return <form className="panel stack" onSubmit={section === '營養目標' ? saveGoals.submit : save.submit}>
     {section === '外觀與捷徑' && <>
       <h2>外觀</h2><div className="segments">{([
         ['system','跟隨系統',Monitor],['light','淺色',Sun],['dark','深色',Moon],
@@ -184,46 +237,72 @@ function Preferences({settings,notify,section}:{settings:Settings,notify:Notify,
       <h2>Apple 健康捷徑</h2><div className="form-grid"><Field label="飲食寫入捷徑名稱"><input required value={draft.writeShortcut} onChange={e => patch({writeShortcut:e.target.value})}/></Field>
         <Field label="健康查詢捷徑名稱"><input required value={draft.readShortcut} onChange={e => patch({readShortcut:e.target.value})}/></Field></div>
       <div className="button-row"><button type="button" className="button" onClick={() => setGuide('shortcuts')}><BookOpen size={17}/>查看 iOS 捷徑教學</button>
-        <button type="button" className="button" onClick={() => setGuide('import')}><BookOpen size={17}/>查看 ChatGPT 匯入提示詞</button></div>
+        <button type="button" className="button" onClick={() => setGuide('import')}><BookOpen size={17}/>查看 AI 營養分析提示詞</button></div>
       <details><summary>iPhone 主畫面安裝</summary><p>以 Safari 開啟部署後的 HTTPS 網址，點選分享，再選擇「加入主畫面」。第一次開啟時等待離線資源快取完成。</p></details>
-      {guide && <Modal title={guide === 'shortcuts' ? 'iOS 捷徑教學' : 'ChatGPT 匯入提示詞'} close={() => setGuide(undefined)}><pre className="preview-text">{guide === 'shortcuts' ? shortcutGuide : importPrompt}</pre></Modal>}
+      {guide && <Modal title={guide === 'shortcuts' ? 'iOS 捷徑教學' : 'AI 營養分析提示詞'} close={() => setGuide(undefined)}><pre className="preview-text">{guide === 'shortcuts' ? shortcutGuide : importPrompt}</pre></Modal>}
     </>}
     {section === '營養目標' && <>
-      <h2>基本資料與能量估算</h2>
-      <div className="form-grid">
-        <NumberField label="年齡（歲）" positive value={draft.age} change={age => patch({age})}/><Field label="性別（公式係數）"><select value={draft.sex} onChange={e => patch({sex:e.target.value as Settings['sex']})}><option>未設定</option><option>男</option><option>女</option></select></Field>
-        <NumberField label="身高（cm）" positive value={draft.height} change={height => patch({height})}/><NumberField label="體重（kg）" positive value={draft.weight} change={weight => patch({weight})}/>
-        <Field label="日常活動程度"><select value={draft.factor} onChange={e => patch({factor:Number(e.target.value)})}>{factors.map((v,i) => <option key={v} value={v}>{['久坐','輕度','中度','高度','非常高度'][i]} · × {v}</option>)}</select></Field>
-        <Field label="目標計畫"><select value={draft.plan} onChange={e => patch({plan:e.target.value as Settings['plan']})}><option>自訂</option><option>維持體重</option><option>溫和減脂</option><option>增肌</option></select></Field>
-        <NumberField label="手動 BMR（kcal）" positive value={draft.bmr} change={bmr => patch({bmr})}/><NumberField label="手動 TDEE（kcal）" positive value={draft.tdee} change={tdee => patch({tdee})}/>
-      </div>
-      <Notice>Mifflin–St Jeor 成人估算。BMR = 10 × 體重（kg）＋ 6.25 × 身高（cm）− 5 × 年齡＋性別係數（男 +5、女 −161）。TDEE = BMR × {draft.factor}。公式估算 BMR {fmt(calculated.bmr)}，目前採用 TDEE {fmt(tdee)} kcal。</Notice>
-      <details open><summary>依健康數據產生建議目標</summary>
-        <p className="muted">年齡 {draft.age ?? '未設定'}、性別 {draft.sex} 取自個人設定。建議使用指定活動係數估算。</p>
-        {referenceKeys.map(key => {const row = reference[key];return row && <p key={key} className="muted">{bodyLabels[key]} {fmt(row[key])} · {row.date} · {row.source}</p>})}
-        {draft.notes && <p className="muted">健康管理備註　{draft.notes}</p>}
-        <label className="check"><input type="checkbox" checked={useMeasured} disabled={!(reference.bmr_kcal?.bmr_kcal || draft.bmr)} onChange={e => setUseMeasured(e.target.checked)}/>採用已確認的 BMR</label>
-        <button type="button" className="button" disabled={!bodies || draft.plan === '自訂'} onClick={() => {
-          const formula = energy(draft.age,draft.sex,reference.height_cm?.height_cm ?? draft.height,reference.weight_kg?.weight_kg ?? draft.weight,draft.factor)
-          const base = useMeasured ? reference.bmr_kcal?.bmr_kcal ?? draft.bmr : formula.bmr
-          if (!base || base <= 0 || (draft.age != null && draft.age < 18)) {notify('請補充成人身高、體重、年齡和性別，或確認測量的 BMR。');return}
-          const maintenance = base * draft.factor
-          const calories = Math.round(draft.plan === '溫和減脂' ? Math.max(base,maintenance * 0.9) : draft.plan === '增肌' ? maintenance * 1.08 : maintenance)
-          const protein = Math.round(calories * (draft.plan === '增肌' ? .25 : .20) / 4)
-          const fat = Math.round(calories * .30 / 9)
-          const carbs = Math.round((calories - protein * 4 - fat * 9) / 4)
-          setSuggestedSugar(Math.floor(calories * .10 / 4))
-          setSuggestion({...draft.goals,calories,protein,fat,carbs,saturated_fat:Math.floor(calories*.10/9),fiber:25,sodium:2000})
-        }}>{bodies ? '預覽建議目標' : '載入身體測量中'}</button>
-        {suggestion && <div className="stack"><p className="muted">{useMeasured ? '以確認的 BMR 估算 TDEE' : '以 Mifflin–St Jeor 公式估算 BMR 與 TDEE'}。可先修改以下建議，再確認套用至表單。</p>
-          <NutrientFields value={suggestion} change={values => setSuggestion({...suggestion,...values})}/>
-          <NumberField label="添加糖參考值（公克）" value={suggestedSugar} change={setSuggestedSugar}/>
-          <button type="button" className="button" onClick={() => {patch({goals:suggestion,addedSugar:suggestedSugar});setSuggestion(undefined)}}>套用至表單</button>
+      <section className="stack" aria-labelledby="profile-heading">
+        <div className="between"><h2 id="profile-heading">個人資料與能量估算</h2><button type="button" className="button" onClick={() => setEditingBody(!editingBody)}>{editingBody ? '完成編輯個人資料' : '編輯個人資料'}</button></div>
+        <dl className="detail-grid">
+          {goalBodyKeys.map(key => <div key={key}><dt>{bodyLabels[key]}</dt><dd>{fmt(key === 'bmr_kcal' ? estimate.bmr : reading(key))}</dd></div>)}
+          <div><dt>每日總能量消耗 TDEE（大卡）</dt><dd>{fmt(estimate.tdee)}</dd></div>
+        </dl>
+        {reference == null && <p className="muted">正在讀取已儲存的身體數據。</p>}
+        {reference != null && needsInput && (missing.length > 0
+          ? <Notice>請補充{missing.join('、')}，即可用公式估算每日能量需求。</Notice>
+          : <Notice>{estimate.bmr == null ? '目前無法用這組資料估算 BMR，可在進階設定填入已知的 BMR。' : '減脂建議需要 TDEE 高於 BMR。請檢查活動程度或手動 TDEE。'}</Notice>)}
+        {!editingBody && reference != null && needsInput && missing.length > 0 && <div className="form-grid">
+          {missing.includes('成人年齡') && <NumberField label="年齡（歲）" positive value={draft.age} change={age => {patch({age});showSuggestion()}}/>}
+          {missing.includes('性別') && <Field label="性別（公式係數）"><select value={draft.sex} onChange={e => {patch({sex:e.target.value as Settings['sex']});showSuggestion()}}><option>未設定</option><option>男</option><option>女</option></select></Field>}
+          {(['height_cm','weight_kg'] as const).filter(key => !reading(key)).map(key => <NumberField key={key} label={bodyLabels[key]} positive value={reading(key)} change={value => editReading(key,value)}/>)}
         </div>}
-      </details>
-      <h2>每日營養設定</h2><NumberField label="添加糖參考值（公克）" value={draft.addedSugar} change={addedSugar => patch({addedSugar})}/><p className="muted">飽和脂肪與鈉採上限，總糖採參考值。活動消耗僅在健康頁呈現。</p>
-      <NutrientFields value={draft.goals} change={values => patch({goals:{...draft.goals,...values}})}/>
-      <Field label="健康管理備註"><textarea value={draft.notes} onChange={e => patch({notes:e.target.value})}/></Field>
+        {editingBody && <div className="form-grid">{identityFields}{goalBodyKeys.filter(key => key !== 'bmr_kcal').map(key => {
+          const manual = Object.hasOwn(overrides,key)
+          return <div className="stack" key={key}>
+            {manual && <NumberField label={bodyLabels[key]} positive value={reading(key)} change={value => editReading(key,value)}/>}
+            <button className="button" type="button" onClick={() => {if (manual) {restoreReading(key);showSuggestion()} else editReading(key,reading(key))}}>{(manual ? '恢復自動引用 ' : '手動設定 ') + bodyLabels[key]}</button>
+          </div>
+        })}</div>}
+        <details><summary>進階設定</summary>
+          <div className="stack">
+            <NumberField label="手動 BMR（大卡）" positive value={overrides.bmr_kcal} change={value => editReading('bmr_kcal',value)}/>
+            {Object.hasOwn(overrides,'bmr_kcal') && <button type="button" className="button" onClick={() => {restoreReading('bmr_kcal');showSuggestion()}}>恢復自動引用基礎代謝率</button>}
+            <NumberField label="手動 TDEE（大卡）" positive value={draft.tdee} change={tdee => {patch({tdee});showSuggestion()}}/>
+            <p>BMR {fmt(estimate.bmr)} 大卡 · {estimate.source}。TDEE 採{estimate.manualTdee ? '手動值' : ' BMR × ' + draft.factor}。</p>
+            <p>Mifflin–St Jeor 成人公式：10 × 體重（公斤）＋ 6.25 × 身高（公分）− 5 × 年齡＋性別係數（男 +5、女 −161）。活動與靜態能量僅供參考。</p>
+            <p>建議熱量依管理模式調整 TDEE。脂肪約占 30%，蛋白質占 20% 至 25%，其餘由碳水化合物補足。</p>
+            <dl>{[...sourceGroups].map(([source,labels]) => <div key={source}><dt>{source}</dt><dd>{labels.join('、')}</dd></div>)}</dl>
+          </div>
+        </details>
+      </section>
+      <section className="stack" aria-labelledby="plan-heading">
+        <h2 id="plan-heading">飲食管理目標</h2>
+        <Field label="目標計畫"><select value={draft.plan} onChange={e => {patch({plan:e.target.value as Settings['plan']});showSuggestion()}}><option value="單純飲食紀錄">單純飲食紀錄</option>{draft.plan === '自訂' && <option>自訂</option>}<option>維持體重</option><option value="溫和減脂">減脂</option><option>增肌</option></select></Field>
+        <Field label="日常活動程度"><select value={draft.factor} onChange={e => {patch({factor:Number(e.target.value)});showSuggestion()}}>{factors.map((v,i) => <option key={v} value={v}>{['久坐 · 大多坐著，少有運動','輕度 · 日常走路或偶爾運動','中度 · 每週規律運動','高度 · 幾乎每天運動或工作常需走動','極高度 · 高強度訓練或重體力工作'][i]}</option>)}</select></Field>
+      </section>
+      <section className="stack" aria-labelledby="nutrition-heading">
+        <h2 id="nutrition-heading">每日營養目標</h2>
+        <div className="button-row">
+          <button type="button" className="button" aria-pressed={!showingSuggestion} onClick={() => {setView('current');setEditingGoals(false)}}>目前目標</button>
+          {modeNeedsEnergy && <button type="button" className="button" disabled={!preview} aria-pressed={showingSuggestion} onClick={() => {showSuggestion();setEditingGoals(false)}}>建議目標</button>}
+          <button type="button" className="button" onClick={() => setEditingGoals(!editingGoals)}>{editingGoals ? '完成調整' : '手動調整'}</button>
+        </div>
+        {showingSuggestion && <Notice>正在查看暫存建議。確認儲存後才會更新正式目標。</Notice>}
+        {editingGoals ? <>
+          <NutrientFields value={listed} change={values => showingSuggestion
+            ? setPreviewEdits({basis,values:{...(previewEdits?.basis === basis ? previewEdits.values : {}),...values}})
+            : patch({goals:{...listed,...values}})}/>
+          <NumberField label="添加糖參考值（公克）" value={draft.addedSugar} change={addedSugar => patch({addedSugar})}/>
+        </> : <dl>
+          {keys.map(key => <div className="between nutrient-line" key={key}><dt>{key === 'sugar' ? '總糖（參考）' : names[key]}</dt><dd>{fmt(listed[key])} {displayUnit(key)}</dd></div>)}
+          <div className="between nutrient-line"><dt>添加糖（參考）</dt><dd>{fmt(draft.addedSugar)} 公克</dd></div>
+        </dl>}
+        <p className="muted">飲食紀錄中的糖是總糖。添加糖參考值獨立保存，需有添加糖紀錄才能比較。</p>
+        <details><summary>健康管理備註（選填）</summary><Field label="健康管理備註"><textarea value={draft.notes} onChange={e => patch({notes:e.target.value})}/></Field></details>
+        <Warning message={saveGoals.error}/>
+        <div className="button-row"><button className="button primary" disabled={saveGoals.busy || (view === 'suggested' && modeNeedsEnergy && !preview)}>確認並儲存營養目標</button><button type="button" className="button" disabled={saveGoals.busy} onClick={cancelGoals}>取消變更</button></div>
+      </section>
     </>}
     {section === '餐別' && <>
       <h2>餐別排序與顯示</h2><p className="muted">隱藏餐別會從新增選項移除，歷史紀錄保留原有名稱。</p>
@@ -236,7 +315,7 @@ function Preferences({settings,notify,section}:{settings:Settings,notify:Notify,
       </div>)}
       <button type="button" className="button" disabled={draft.meals.length >= 30} onClick={() => patch({meals:[...draft.meals,{name:'',hidden:false}]})}>新增餐別</button>
     </>}
-    <Warning message={save.error}/><button className="button primary" disabled={save.busy}>儲存設定</button>
+    {section !== '營養目標' && <><Warning message={save.error}/><button className="button primary" disabled={save.busy}>儲存設定</button></>}
   </form>
 }
 export function SettingsPage({settings,notify}: {settings:Settings,notify:Notify}) {

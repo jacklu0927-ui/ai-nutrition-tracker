@@ -4,7 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import { Activity, ArrowDownToLine, ChartNoAxesCombined, CheckCircle2, CircleHelp, HeartPulse, House, Plus, Settings, ShieldCheck, Utensils, X } from 'lucide-react'
 import { db } from './db'
-import { defaults, localParts, newFood, today, type Food } from './domain'
+import { defaults, newFood, states, today, type Food } from './domain'
 import { duplicateFood, FoodDetails, FoodEditor, FoodImport, FoodLibrary } from './food'
 import { Dashboard, History } from './overview'
 import { Modal } from './ui'
@@ -29,6 +29,7 @@ function App() {
   const [page,setPage] = useState(currentPage)
   const [route,setRoute] = useState(() => location.hash)
   const [date,setDate] = useState(today)
+  const [calendarToday,setCalendarToday] = useState(today)
   const [overlay,setOverlay] = useState<Overlay>()
   const [message,setMessage] = useState('')
   const [backupDismissed,setBackupDismissed] = useState(false)
@@ -36,6 +37,7 @@ function App() {
   const [help,setHelp] = useState(false)
   const settings = useLiveQuery(() => db.userSettings.get('settings'),[]) ?? defaults
   const foods = useLiveQuery(() => db.foodEntries.toArray(),[],[])
+  const pendingHealthWrite = foods.filter(food => food.exportState === states[2]).sort((a,b) => b.updatedAt.localeCompare(a.updatedAt))[0]
   const { needRefresh:[needRefresh,setNeedRefresh], offlineReady:[offlineReady,setOfflineReady], updateServiceWorker } = useRegisterSW()
   const [updating,setUpdating] = useState(false)
   async function applyUpdate() {
@@ -65,11 +67,8 @@ function App() {
     }
   }
   const backupDue = settings.backupAt ? Date.now() - Date.parse(settings.backupAt) >= settings.backupDays * 86400000 : foods.length > 0
-  const hour = Number(localParts().time.slice(0,2))
-  const preferredMeal = hour < 11 ? '早餐' : hour < 14 ? '午餐' : hour < 17 ? '點心' : hour < 22 ? '晚餐' : '宵夜'
-  const meal = settings.meals.find(m => !m.hidden && m.name === preferredMeal)?.name ?? settings.meals.find(m => !m.hidden)?.name ?? '午餐'
   const close = () => setOverlay(undefined)
-  const add = () => setOverlay({kind:'editor',food:newFood(date,meal)})
+  const add = () => setOverlay({kind:'editor',food:newFood(date,'')})
   const open = (food:Food) => setOverlay({kind:'details',food})
   const ingest = () => setOverlay({kind:'import'})
   const library = () => setOverlay({kind:'library'})
@@ -80,7 +79,12 @@ function App() {
     let knownToday = today()
     const updateDate = () => {
       const next = today()
-      if (next !== knownToday) {setDate(value => value === knownToday ? next : value);knownToday = next}
+      if (next !== knownToday) {
+        const previous = knownToday
+        knownToday = next
+        setCalendarToday(next)
+        setDate(value => value === previous ? next : value)
+      }
     }
     const timer = window.setInterval(updateDate,30000)
     window.addEventListener('hashchange',hash)
@@ -113,19 +117,19 @@ function App() {
     </aside>
     <div className="mobile-brand"><a href="#home" className="brand"><span className="brand-icon"><Activity size={19}/></span><strong>AI 飲食管理</strong></a><button className="icon-button" aria-label="安裝與使用" onClick={() => setHelp(true)}><CircleHelp size={20}/></button></div>
     <main id="main">
+      {pendingHealthWrite && !overlay && <div className="update-banner"><span>{pendingHealthWrite.food} · 等待確認 Apple 健康寫入結果</span><button className="button" onClick={() => setOverlay({kind:'details',food:pendingHealthWrite})}>確認寫入結果</button></div>}
       {needRefresh && <div className="update-banner"><span>有新版本可使用。儲存目前的編輯後再更新。</span><button className="button primary" disabled={!!overlay || updating} onClick={() => void applyUpdate()}>{updating ? '正在更新' : '更新並重新載入'}</button><button className="icon-button" aria-label="稍後更新" onClick={() => setNeedRefresh(false)}><X size={18}/></button></div>}
       {offlineReady && <div className="update-banner"><CheckCircle2 size={18}/><span>離線資源已快取。</span><button className="icon-button" aria-label="關閉離線通知" onClick={() => setOfflineReady(false)}><X size={18}/></button></div>}
       {backupDue && !backupDismissed && <div className="backup-banner"><span>已到備份提醒時間。</span><a href="#settings">前往設定</a><button className="icon-button" aria-label="關閉備份提醒" onClick={() => setBackupDismissed(true)}><X size={16}/></button></div>}
-      {page === 'home' && <Dashboard {...{date,settings,foods,add,ingest,library,open,navigate}} change={setDate}/>}
-      {page === 'history' && <History {...{date,foods,settings,open,add}} change={setDate}/>}
+      {page === 'home' && <Dashboard {...{date,calendarToday,settings,foods,add,ingest,library,open,navigate}} change={setDate}/>}
+      {page === 'history' && <History {...{date,calendarToday,foods,settings,open,add,ingest}} change={setDate}/>}
       <Suspense fallback={<p role="status" className="muted">載入頁面中</p>}>
-        {page === 'trends' && <Trends {...{foods,settings}}/>}
+        {page === 'trends' && <Trends {...{foods,settings,calendarToday}}/>}
         {page === 'health' && <Health key={route} {...{foods,settings}} notify={setMessage}/>}
         {page === 'settings' && <SettingsPage key={route} settings={settings} notify={setMessage}/>}
       </Suspense>
     </main>
     <nav className="mobile-nav" aria-label="底部導覽">{nav}</nav>
-    {page === 'home' && <button className="mobile-add" aria-label="快速新增飲食" onClick={add}><Plus size={25}/></button>}
     {overlay?.kind === 'editor' && <FoodEditor key={overlay.food.id} initial={overlay.food} persisted={overlay.persisted} settings={settings} close={close} notify={setMessage}/>}
     {overlay?.kind === 'details' && <FoodDetails food={overlay.food} settings={settings} close={close} notify={setMessage}
       edit={() => setOverlay({kind:'editor',food:overlay.food,persisted:true})}

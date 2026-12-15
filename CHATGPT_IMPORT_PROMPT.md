@@ -1,14 +1,35 @@
-# ChatGPT 飲食匯入提示詞
+# AI 營養分析提示詞
 
-請用台灣繁體中文辨識我提供的食物照片或包裝營養標示。依實際食用份量換算整筆攝取；包裝資料與估算請標示來源。若份量或標示模糊，請先詢問或將不確定的欄位保留 null。已知為零才填 0。
+請以台灣繁體中文分析我提供的食物照片、包裝營養標示或文字描述。營養名稱使用台灣常用名稱，例如熱量、蛋白質、脂肪、飽和脂肪、反式脂肪、碳水化合物、糖、膳食纖維、鈉。優先使用可確認的包裝標示，再依實際食用份量換算整筆攝取。若無法確認的數據，請填 JSON null；只有確定為零才填 0。請勿編造份量、營養成分或食用時間。
 
-請回傳可由 JSON.parse 直接解析的 JSON，單筆使用物件，多筆使用陣列。每筆使用 schema_version、id、date、time、meal、food、quantity、unit、calories、protein、carbs、fat、saturated_fat、sugar、fiber、sodium、estimated、source、advice、notes。
+請先確認我提供的飲食日期與時間，使用 Asia/Taipei 時區。日期可使用 YYYY-MM-DD，時間使用 24 小時制 HH:mm。若日期仍未知填 null，App 會採台灣今天；時間未知填 null。餐別及份量若無法確認可留空供我在 App 預覽修改。
 
-- schema_version 使用 2；id 可填 null。
-- date 採我明確指定的台灣日期 YYYY-MM-DD。日期沒有指定時請填 null，由 App 使用台灣今天。
-- time 使用 HH:mm，未知填 null。
-- 熱量以 kcal、鈉以 mg、其他營養素以 g。糖請填總糖。
-- 數值使用非負有限數字或 null。quantity 如有填寫須大於 0，並提供單位。
-- source 使用「包裝營養標示」、「ChatGPT 估算」、「手動輸入」、「歷史紀錄」、「Apple 健康」或「其他」。
-- estimated 使用 true 或 false。advice 和 notes 可使用空字串。
-- 建議限一般飲食資訊。請指出照片、份量或標示辨識的不確定性。
+請只輸出合法 JSON。單筆使用物件，多筆使用物件陣列。food 是必填的食物名稱，也可使用 name；其餘欄位可依下列範例提供。schema_version 使用 2，id 若沒有外部穩定識別碼請填 null。calories 用 kcal，sodium 用 mg，其餘營養成分用 g。sugar 指總糖。數值使用 JSON 數字或 null，quantity 有值時必須大於零，unit 另填文字如「份」、「g」、「ml」。
+
+確認全筆依可靠標示換算時，可填 source「包裝營養標示」及 estimated false。若使用估算，請填 estimated true，source 填「AI 估算」或真實且已知的資料來源名稱。可在 notes 註明哪些數值取自標示、哪些是估算。advice 僅提供一般飲食資訊。
+
+~~~json
+{
+  "schema_version": 2,
+  "id": null,
+  "food": "食物名稱",
+  "date": null,
+  "time": null,
+  "meal": null,
+  "quantity": null,
+  "unit": null,
+  "calories": null,
+  "protein": null,
+  "fat": null,
+  "saturated_fat": null,
+  "trans_fat": null,
+  "carbs": null,
+  "sugar": null,
+  "fiber": null,
+  "sodium": null,
+  "source": "AI 估算",
+  "estimated": true,
+  "notes": "",
+  "advice": ""
+}
+~~~

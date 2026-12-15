@@ -15,7 +15,7 @@ export const nutrientColor = (key:Nutrient) => ({
 }[key])
 export const displayUnit = (key:Nutrient) => key === 'calories' ? '大卡' : key === 'sodium' ? '毫克' : '公克'
 export const unitLabel = (unit:string) => ({g:'公克',kg:'公斤',ml:'毫升',kcal:'大卡',mg:'毫克'}[unit.toLowerCase()] ?? unit)
-export const sources = ['包裝營養標示', 'ChatGPT 估算', '手動輸入', '歷史紀錄', 'Apple 健康', '其他'] as const
+export const sources = ['包裝營養標示', 'AI 估算', '手動輸入', '歷史紀錄', 'Apple 健康', '其他'] as const
 export const states = ['尚未匯出', '已複製', '已開啟捷徑，待確認', '使用者確認已寫入', '使用者回報失敗'] as const
 export const now = () => new Date().toISOString()
 export const id = () => crypto.randomUUID()
@@ -60,10 +60,10 @@ export function daysIn(range: Range, max = 3660) {
 }
 export function recent(days: number, end = today()): Range { return { start: shift(end, 1 - days), end } }
 export const foodSchema = nutrition.extend({
-  id: nid, date: validDate, time: validTime.nullable(), meal: label, food: label,
+  id: nid, date: validDate, time: validTime.nullable(), meal: z.string().trim().max(160).nullish().transform(value => value ?? ''), food: label,
   quantity: z.number().positive().nullable(), unit: text, photoId: nid.nullable(),
-  advice: text, notes: text, estimated: z.boolean(), source: z.enum(sources),
-  createdAt: stamp, updatedAt: stamp, exportState: z.enum(states), exportedBefore: z.boolean().default(false),
+  advice: text, notes: text, estimated: z.boolean(), source: label,
+  createdAt: stamp, updatedAt: stamp, exportState: z.enum(states), exportedBefore: z.boolean().default(false), exportConfirmedAt: stamp.optional(),
   externalId: nid.nullable().default(null),
 })
 export type Food = z.infer<typeof foodSchema>
@@ -76,18 +76,42 @@ const incoming = nutrition.extend({
   schema_version: z.union([z.literal(1), z.literal(2)]).optional(),
   id: nid.nullish(), food: label.nullish(), name: label.nullish(),
   date: z.union([validDate, stamp, z.iso.datetime({ local: true })]).nullish(),
-  time: validTime.nullish(), meal: label.nullish(), quantity: z.number().positive().nullish(),
-  unit: text.nullish(), notes: text.nullish(), advice: text.nullish(), source: z.enum(sources).nullish(),
+  time: validTime.nullish(), meal: z.string().trim().max(160).nullish(), quantity: z.number().positive().nullish(),
+  unit: text.refine(unit => !/[\u0000-\u001f\u007f]/.test(unit)).nullish(), notes: text.nullish(), advice: text.nullish(), source: label.nullish(),
   estimated: z.boolean().nullish(),
 }).refine(v => v.food || v.name, { path: ['food'], message: '缺少食物名稱' })
 export function readJson(text: string, limit = 10 * 1024 * 1024): unknown {
   if (new Blob([text]).size > limit) throw Error('JSON 超過大小限制')
-  const clean = text.trim().replace(/^\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}$/i, '$1')
+  const clean = text.trim().replace(/^(\x60{3,}|~{3,})(?:json)?\s*([\s\S]*?)\s*\1$/i, '$2')
   try { return JSON.parse(clean) } catch { throw Error('JSON 格式無法解析') }
 }
-export function parseFood(raw: string, fallbackDate = today(), fallbackMeal = '午餐'): Food[] {
-  const json = readJson(raw)
-  return z.array(incoming).min(1).max(2000).parse(Array.isArray(json) ? json : [json]).map(item => {
+export function parseFood(raw: string, fallbackDate = today()): Food[] {
+  let json: unknown
+  try {json = readJson(raw)} catch (error) {
+    if (error instanceof Error && error.message === 'JSON 格式無法解析') throw Error('JSON 語法錯誤，請檢查引號、逗號與括號，或重新複製完整的 JSON。')
+    throw error
+  }
+  const rows = Array.isArray(json) ? json : [json]
+  if (!rows.length || rows.length > 2000 || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row))) {
+    throw Error('不支援的資料格式。請提供一筆飲食物件或含 1 至 2,000 筆飲食物件的陣列。')
+  }
+  const input = z.array(incoming).safeParse(rows)
+  if (!input.success) {
+    const messages = input.error.issues.slice(0,5).map(issue => {
+      const [index,key] = issue.path
+      const field = String(key)
+      const prefix = '第 ' + (Number(index) + 1) + ' 筆：'
+      if (field === 'food' || field === 'name') return prefix + '缺少食物名稱，或名稱無效。請填寫 food 或 name（1 至 160 字）。'
+      if (field === 'date' || field === 'time') return prefix + '日期或時間格式錯誤。日期用 YYYY-MM-DD，時間用 HH:mm，未知可填 null。'
+      if (field === 'unit') return prefix + '單位不合法，請使用文字，例如 g、ml 或 份。'
+      if (field === 'quantity' || keys.includes(field as Nutrient)) {
+        return prefix + (field === 'quantity' ? '份量須為大於 0 的數字或 null。' : names[field as Nutrient] + '須為非負數字或 null。')
+      }
+      return prefix + '不支援的資料格式，請檢查欄位 ' + field + ' 與提示詞範例。'
+    })
+    throw Error(messages.join(' '))
+  }
+  return input.data.map(item => {
     let date = fallbackDate
     let time: string | null = null
     if (item.date?.includes('T')) {
@@ -96,10 +120,10 @@ export function parseFood(raw: string, fallbackDate = today(), fallbackMeal = '�
       date = parsed.date
       time = parsed.time
     } else if (item.date) date = item.date
-    const source = item.source ?? 'ChatGPT 估算'
-    return foodSchema.parse({ ...newFood(date, fallbackMeal), ...nutrition.parse(item), externalId: item.id ?? null,
-      food: item.food ?? item.name, meal: item.meal ?? fallbackMeal, time: item.time === undefined ? time : item.time,
-      quantity: item.quantity ?? null, unit: item.unit ?? '', source, estimated: item.estimated ?? source === 'ChatGPT 估算',
+    const source = item.source ?? 'AI 估算'
+    return foodSchema.parse({ ...newFood(date, ''), ...nutrition.parse(item), externalId: item.id ?? null,
+      food: item.food ?? item.name, meal: item.meal, time: item.time === undefined ? time : item.time,
+      quantity: item.quantity ?? null, unit: item.unit ?? '', source, estimated: item.estimated ?? (source === 'AI 估算' || source.includes('估算')),
       notes: item.notes ?? '', advice: item.advice ?? '' })
   })
 }
@@ -122,7 +146,7 @@ export function scale(nutrition: Nutrition, from: number, to: number): Nutrition
 export function applePayload(food: Food, sampleTime = food.time) {
   const time = validTime.safeParse(sampleTime)
   if (!time.success) throw Error('請確認 Apple 健康樣本時間')
-  return { date: food.date + 'T' + time.data + ':00+08:00', food: food.food, ...Object.fromEntries(appleKeys.map(key => [key, food[key]])) }
+  return { date: food.date + 'T' + time.data + ':00+08:00', food: food.food, ...Object.fromEntries(appleKeys.map(key => [key, food[key] ?? null])) }
 }
 export const shortcut = (name: string) => 'shortcuts://run-shortcut?name=' + encodeURIComponent(name)
 export const fmt = (v: number | null | undefined) => v == null ? '未取得' : new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 }).format(v)
@@ -134,12 +158,15 @@ export function energy(age: number | null, sex: string, height: number | null, w
 }
 export const mealDefaults = ['早餐', '早午餐', '午餐', '晚餐', '宵夜', '點心', '飲料']
 export const mealSchema = z.object({ name: label, hidden: z.boolean() })
+export const goalBodyKeys = ['height_cm','weight_kg','body_fat_percent','bmi','bmr_kcal','lean_mass_kg'] as const
+export type GoalBodyKey = typeof goalBodyKeys[number]
 export const settingsSchema = z.object({
   id: z.literal('settings'), theme: z.enum(['system', 'light', 'dark']), meals: z.array(mealSchema).min(1).max(30)
     .refine(m => new Set(m.map(x => x.name)).size === m.length && m.some(x => !x.hidden), '餐別不可重複，且至少保留一種可用餐別'),
   writeShortcut: label, readShortcut: label, goals: nutrition, age: value, sex: z.enum(['未設定', '男', '女']),
   height: value, weight: value, factor: z.number().min(1).max(3), bmr: value, tdee: value,
-  plan: z.enum(['自訂', '維持體重', '溫和減脂', '增肌']), addedSugar: value.default(null), notes: text, backupDays: z.number().int().min(1).max(365),
+  bodyOverrides: z.partialRecord(z.enum(goalBodyKeys),value).optional(),
+  plan: z.enum(['自訂', '單純飲食紀錄', '維持體重', '溫和減脂', '增肌']), goalsSince: validDate.optional(), addedSugar: value.default(null), notes: text, backupDays: z.number().int().min(1).max(365),
   backupAt: stamp.nullable(),
 })
 export type Settings = z.infer<typeof settingsSchema>
@@ -147,7 +174,7 @@ export const defaults: Settings = {
   id: 'settings', theme: 'system', meals: mealDefaults.map(name => ({name, hidden: false})),
   writeShortcut: 'AI 飲食紀錄', readShortcut: 'AI 健康資料查詢',
   goals: empty(), age: null, sex: '未設定', height: null, weight: null, factor: 1.2,
-  bmr: null, tdee: null, plan: '自訂', addedSugar:null, notes: '', backupDays: 7, backupAt: null,
+  bmr: null, tdee: null, plan: '單純飲食紀錄', addedSugar:null, notes: '', backupDays: 7, backupAt: null,
 }
 export const bodyLabels = {
   height_cm: '身高（cm）', weight_kg: '體重（公斤）', bmi: 'BMI', body_fat_percent: '體脂率（%）',
@@ -174,8 +201,24 @@ export const activityRow = daily.extend(fields(activityKeys))
 export const bodyInput = z.object({
   date: validDate, time: validTime.nullish(), source: label.default('Apple 健康'), sample_id: nid.nullish(),
 }).extend(fields(bodyKeys))
-export const bodySchema = bodyInput.extend({ id: z.string().min(1).max(4000), notes: text, calculatedBMI: z.boolean(), calculatedRatio: z.boolean() })
+export const bodySchema = bodyInput.extend({ id: z.string().min(1).max(4000), notes: text, calculatedBMI: z.boolean(), calculatedRatio: z.boolean(), recordedAt: stamp.optional() })
 export type Body = z.infer<typeof bodySchema>
+export const isBackfilledMeasurement = (row:Body) => row.recordedAt != null && row.date < localParts(new Date(row.recordedAt)).date
+export function latestGoalMeasurements(rows: Body[]) {
+  const ordered = [...rows].sort((a,b) => b.date.localeCompare(a.date) || (b.time ?? '').localeCompare(a.time ?? ''))
+  return Object.fromEntries(goalBodyKeys.map(key => [key,ordered.find(row => {
+    const reading = row[key]
+    return typeof reading === 'number' && Number.isFinite(reading) && reading > 0
+  })])) as Record<GoalBodyKey,Body|undefined>
+}
+export function goalBodyOverrides(settings: Settings): NonNullable<Settings['bodyOverrides']> {
+  if (settings.bodyOverrides) return settings.bodyOverrides
+  return {
+    ...(settings.height != null ? {height_cm:settings.height} : {}),
+    ...(settings.weight != null ? {weight_kg:settings.weight} : {}),
+    ...(settings.bmr != null ? {bmr_kcal:settings.bmr} : {}),
+  }
+}
 export const sampleSchema = z.object({
   sample_id: nid.nullish(), date: validDate, time: validTime.nullish(), source: label,
   metric: label, value, unit: label,
@@ -244,12 +287,18 @@ export function previewHealthImport(raw: string) {
     const schema = schemas[key]
     const limit = key === 'samples' ? 20000 : key === 'body_measurements' ? 10000 : 4000
     if (rows.length > limit) throw Error(key + ' 超過筆數限制')
-    result[key] = rows.flatMap((row,index) => {
+    const accepted = rows.flatMap((row,index) => {
       let candidate: unknown
       try {
         candidate = healthObject(row,Object.keys(schema.shape),key === 'nutrition_daily' ? nutrients : measurements,corrections)
       } catch (error) {
         skipped.push(key + ' 第 ' + (index + 1) + ' 筆：' + errorText(error))
+        return []
+      }
+      const candidateDate = candidate && typeof candidate === 'object' && 'date' in candidate ? candidate.date : undefined
+      if (!validDate.safeParse(candidateDate).success) {
+        skipped.push(key + ' 第 ' + (index + 1) + ' 筆：缺少有效的紀錄日期（YYYY-MM-DD），不採用匯出日期。' +
+          (key === 'activity_daily' && candidate && typeof candidate === 'object' && 'resting_energy_kcal' in candidate && candidate.resting_energy_kcal != null ? '日期不明的靜態能量已略過。' : ''))
         return []
       }
       if (candidate && typeof candidate === 'object' && !Array.isArray(candidate) && key !== 'samples') {
@@ -263,10 +312,31 @@ export function previewHealthImport(raw: string) {
         }
       }
       const parsed = schema.safeParse(candidate)
-      if (parsed.success && parsed.data.date >= range.start && parsed.data.date <= range.end) return [parsed.data]
-      skipped.push(key + ' 第 ' + (index + 1) + ' 筆格式或日期不符')
+      if (parsed.success && parsed.data.date >= range.start && parsed.data.date <= range.end) return [{data:parsed.data,index}]
+      skipped.push(key + ' 第 ' + (index + 1) + ' 筆：' + (parsed.success ? '紀錄日期超出查詢範圍。' : errorText(parsed.error)))
       return []
     })
+    // Daily records for the same date and source must agree on overlapping metrics.
+    const readings = new Map<string, {value:number; rows:Set<number>; conflict:boolean}>()
+    const conflicting = new Set<number>()
+    if (key === 'activity_daily' || key === 'nutrition_daily') {
+      const metrics = key === 'activity_daily' ? activityKeys : appleKeys
+      for (const {data,index} of accepted) for (const metric of metrics) {
+        const reading = (data as Record<string,unknown>)[metric]
+        if (typeof reading !== 'number') continue
+        const identity = JSON.stringify([data.date,data.source,metric])
+        const previous = readings.get(identity)
+        if (!previous) {readings.set(identity,{value:reading,rows:new Set([index]),conflict:false});continue}
+        previous.rows.add(index)
+        previous.conflict ||= previous.value !== reading
+      }
+      for (const [identity,entry] of readings) if (entry.conflict) {
+        const [day,source,metric] = JSON.parse(identity) as [string,string,string]
+        for (const index of entry.rows) conflicting.add(index)
+        skipped.push(key + ' 欄位衝突：' + day + ' · ' + source + ' · ' + metric + '，略過第 ' + [...entry.rows].map(i => i + 1).join('、') + ' 筆。')
+      }
+    }
+    result[key] = accepted.filter(row => !conflicting.has(row.index)).map(row => row.data)
   }
   return {batch:healthSchema.parse(result),skipped,corrections:[...new Set(corrections)]}
 }
@@ -291,7 +361,7 @@ export const labSchema = z.object({ id: nid, date: validDate, item: label, resul
 export type Lab = z.infer<typeof labSchema>
 export const templateSchema = nutrition.extend({
   id: nid, food: label, quantity: z.number().positive(), unit: label,
-  favorite: z.boolean(), basis: z.enum(['portion', '100g', '100ml']), source: z.enum(sources), estimated: z.boolean(),
+  favorite: z.boolean(), basis: z.enum(['portion', '100g', '100ml']), source: label, estimated: z.boolean(),
 })
 export type Template = z.infer<typeof templateSchema>
 export const statusSchema = z.object({date: validDate, completed: z.boolean()})
