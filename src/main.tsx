@@ -37,6 +37,33 @@ function App() {
   const settings = useLiveQuery(() => db.userSettings.get('settings'),[]) ?? defaults
   const foods = useLiveQuery(() => db.foodEntries.toArray(),[],[])
   const { needRefresh:[needRefresh,setNeedRefresh], offlineReady:[offlineReady,setOfflineReady], updateServiceWorker } = useRegisterSW()
+  const [updating,setUpdating] = useState(false)
+  async function applyUpdate() {
+    if (updating || overlay) return
+    setUpdating(true)
+    try {
+      const registration = await navigator.serviceWorker.getRegistration()
+      const waiting = registration?.waiting
+      if (!waiting) {await updateServiceWorker(true);return}
+      await new Promise<void>((resolve,reject) => {
+        const controllerChanged = () => {
+          window.clearTimeout(timeout)
+          resolve()
+        }
+        const timeout = window.setTimeout(() => {
+          navigator.serviceWorker.removeEventListener('controllerchange',controllerChanged)
+          reject(Error('更新逾時'))
+        },10000)
+        navigator.serviceWorker.addEventListener('controllerchange',controllerChanged,{once:true})
+        waiting.postMessage({type:'SKIP_WAITING'})
+      })
+      window.location.reload()
+    } catch {
+      setMessage('更新尚未套用，請重新開啟 App 後再試。')
+    } finally {
+      setUpdating(false)
+    }
+  }
   const backupDue = settings.backupAt ? Date.now() - Date.parse(settings.backupAt) >= settings.backupDays * 86400000 : foods.length > 0
   const hour = Number(localParts().time.slice(0,2))
   const preferredMeal = hour < 11 ? '早餐' : hour < 14 ? '午餐' : hour < 17 ? '點心' : hour < 22 ? '晚餐' : '宵夜'
@@ -86,7 +113,7 @@ function App() {
     </aside>
     <div className="mobile-brand"><a href="#home" className="brand"><span className="brand-icon"><Activity size={19}/></span><strong>AI 飲食管理</strong></a><button className="icon-button" aria-label="安裝與使用" onClick={() => setHelp(true)}><CircleHelp size={20}/></button></div>
     <main id="main">
-      {needRefresh && <div className="update-banner"><span>有新版本可使用。儲存目前的編輯後再更新。</span><button className="button primary" disabled={!!overlay} onClick={() => void updateServiceWorker(true)}>更新並重新載入</button><button className="icon-button" aria-label="稍後更新" onClick={() => setNeedRefresh(false)}><X size={18}/></button></div>}
+      {needRefresh && <div className="update-banner"><span>有新版本可使用。儲存目前的編輯後再更新。</span><button className="button primary" disabled={!!overlay || updating} onClick={() => void applyUpdate()}>{updating ? '正在更新' : '更新並重新載入'}</button><button className="icon-button" aria-label="稍後更新" onClick={() => setNeedRefresh(false)}><X size={18}/></button></div>}
       {offlineReady && <div className="update-banner"><CheckCircle2 size={18}/><span>離線資源已快取。</span><button className="icon-button" aria-label="關閉離線通知" onClick={() => setOfflineReady(false)}><X size={18}/></button></div>}
       {backupDue && !backupDismissed && <div className="backup-banner"><span>已到備份提醒時間。</span><a href="#settings">前往設定</a><button className="icon-button" aria-label="關閉備份提醒" onClick={() => setBackupDismissed(true)}><X size={16}/></button></div>}
       {page === 'home' && <Dashboard {...{date,settings,foods,add,ingest,library,open,navigate}} change={setDate}/>}
