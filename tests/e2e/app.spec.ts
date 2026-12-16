@@ -2,12 +2,6 @@ import { expect, test, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 
 const nav = (page:Page, name:string) => page.getByRole('link',{name,exact:true}).filter({visible:true})
-async function includeRestingEnergy(page:Page) {
-  await page.getByRole('checkbox',{name:'匯入靜態能量'}).click()
-  const confirmation = page.getByRole('dialog',{name:'確認匯入靜態能量'})
-  await confirmation.getByRole('button',{name:'啟用匯入'}).click()
-  await expect(page.getByRole('checkbox',{name:'匯入靜態能量'})).toBeChecked()
-}
 async function deleteFood(page:Page) {
   await page.getByRole('button',{name:'刪除',exact:true}).click()
   await page.getByRole('dialog',{name:'刪除飲食',exact:true}).getByRole('button',{name:'確認刪除',exact:true}).click()
@@ -483,106 +477,22 @@ test('舊版 JSON、重複警告與 Apple 健康差值獨立', async ({page}) =>
     bodymeasurements:[{date:prior,weightkg:70,source:'測試體重計'}],
   }))
   await page.getByRole('button',{name:'預覽匯入'}).click()
-  await expect(page.getByRole('checkbox',{name:'匯入靜態能量'})).not.toBeChecked()
-  await expect(page.getByText(/略過 1 筆/)).toBeVisible()
+  await expect(page.getByRole('checkbox',{name:'匯入靜態能量'})).toHaveCount(0)
+  await expect(page.getByText(/略過 2 筆/)).toBeVisible()
   const importDialog = page.getByRole('dialog',{name:'匯入 Apple 健康資料'})
-  await expect(importDialog.getByText(/日期不明的靜態能量已略過/)).toBeHidden()
   await importDialog.getByText('匯入詳細資訊',{exact:true}).click()
-  await expect(importDialog.getByText(/日期不明的靜態能量已略過/)).toBeVisible()
   await page.getByRole('button',{name:'確認匯入健康資料'}).click()
   const cells = page.getByRole('row',{name:/熱量/}).getByRole('cell')
   await expect(cells.nth(0)).toHaveText('103 大卡')
   await expect(cells.nth(1)).toContainText('103 大卡')
   await expect(cells.nth(2)).toHaveText('0 大卡')
-  await expect(page.getByText('235',{exact:true})).toBeVisible()
-  await expect(page.getByText('1,490',{exact:true})).toHaveCount(0)
+  await expect(page.getByRole('heading',{name:'當日活動'})).toHaveCount(0)
   await nav(page,'首頁').click()
   await expect(page.getByText('測量日期 ' + prior)).toBeVisible()
-  await expect(page.locator('.health-tile').filter({hasText:'活動能量'}).getByText('0 大卡')).toBeVisible()
-  await expect(page.locator('.health-tile').filter({hasText:'靜態能量'}).getByText('—',{exact:true})).toBeVisible()
+  await expect(page.getByRole('region',{name:'每日活動'})).toHaveCount(0)
   await expect(page.getByText(/最近成功匯入/)).toBeVisible()
   await page.getByRole('button',{name:'前一天'}).click()
-  await expect(page.locator('.health-tile').filter({hasText:'步數'}).getByText('—',{exact:true})).toBeVisible()
 })
-test('首頁健康摘要顯示五項活動，同步切換日期與匯入資料', async ({page,browserName}) => {
-  const today = '2026-12-16', previous = '2026-12-15'
-  await page.setViewportSize({width:390,height:844})
-  await page.clock.setFixedTime(new Date(today + 'T12:20:00+08:00'))
-  await page.emulateMedia({colorScheme:'light',reducedMotion:'reduce'})
-  await page.goto('./')
-  const originalPageTime = await page.evaluate(() => performance.timeOrigin)
-  const summary = page.locator('.health-summary')
-  const body = summary.getByRole('region',{name:'身體測量'})
-  const activity = summary.getByRole('region',{name:'每日活動'})
-  const tile = (label:string) => activity.locator('.health-tile').filter({has:page.getByText(label,{exact:true})}).locator('dd')
-  const importActivity = async (payload:object) => {
-    await summary.getByRole('button',{name:'更新資料',exact:true}).click()
-    await page.getByRole('dialog',{name:'更新資料'}).getByRole('button',{name:'匯入健康 JSON'}).click()
-    const dialog = page.getByRole('dialog',{name:'匯入 Apple 健康資料'})
-    await dialog.getByLabel('貼上 JSON').fill(JSON.stringify({
-      schema_version:1,type:'apple_health_import',timezone:'Asia/Taipei',exported_at:today + 'T08:00:00+08:00',
-      range:{start:previous,end:today},...payload,
-    }))
-    await dialog.getByRole('button',{name:'預覽匯入'}).click()
-    await includeRestingEnergy(page)
-    await dialog.getByRole('button',{name:'確認匯入健康資料'}).click()
-    await expect(page.locator('.health-import-result').getByRole('status')).toContainText('健康資料匯入完成')
-    await nav(page,'首頁').click()
-  }
-  await importActivity({
-    activity_daily:[{date:previous,source:'Apple 健康',steps:0,active_kcal:null,resting_kcal:0}],
-    body_measurements:[{date:previous,source:'體重計',weight_kg:79.40000000000001,body_fat_percent:21,bmi:24.64}],
-  })
-  await expect(activity.locator('time')).toHaveAttribute('datetime',today)
-  await expect(tile('步數')).toHaveText('—')
-  await expect(body).toContainText('79.4')
-  await expect(body).toContainText('21.0')
-  await expect(body).toContainText('24.6')
-  await expect(body).toContainText('測量日期 ' + previous)
-  await page.getByRole('button',{name:'前一天'}).click()
-  await expect(activity.locator('time')).toHaveAttribute('datetime',previous)
-  await expect(tile('步數')).toHaveText('0 步')
-  await expect(tile('步行及跑步距離')).toHaveText('—')
-  await expect(tile('爬樓梯段數')).toHaveText('—')
-  await expect(tile('活動能量')).toHaveText('—')
-  await expect(tile('靜態能量')).toHaveText('0 大卡')
-  await page.getByRole('button',{name:'今天',exact:true}).click()
-  await importActivity({activity_daily:[
-    {date:today,source:'Apple Watch',method:'daily_total',steps:6211,walkingrunningdistance_km:4.116580375879566,flights_climbed:6,active_kcal:191.2730000000001,resting_kcal:1528.446000000001},
-    {date:today,source:'iPhone',steps:4000},
-  ]})
-  await expect(tile('步數')).toHaveText('6,211 步')
-  await expect(tile('步行及跑步距離')).toHaveText('4.12 km')
-  await expect(tile('爬樓梯段數')).toHaveText('6 段')
-  await expect(tile('活動能量')).toHaveText('191 大卡')
-  await expect(tile('靜態能量')).toHaveText('1,528 大卡')
-  await expect(summary).toContainText('活動來源 Apple Watch')
-  await expect(summary.locator('.body-measurement-sources')).toContainText('體重計')
-  await expect(summary.locator('.sync-line time')).toHaveAttribute('datetime',new Date(today + 'T12:20:00+08:00').toISOString())
-  expect(await page.evaluate(() => performance.timeOrigin)).toBe(originalPageTime)
-  await expect(summary.getByText('活動數據說明',{exact:true})).toHaveCount(0)
-  for (const width of [375,390,430]) {
-    await page.setViewportSize({width,height:844})
-    const layout = await summary.evaluate(el => ({scroll:el.scrollWidth,client:el.clientWidth}))
-    expect(layout.scroll).toBeLessThanOrEqual(layout.client)
-    await expect(activity.locator('[data-primary]')).toHaveCount(2)
-  }
-  await page.emulateMedia({colorScheme:'dark'})
-  await expect(page.locator('html')).toHaveAttribute('data-palette','dark')
-  await expect(tile('步數')).toHaveText('6,211 步')
-  await page.emulateMedia({colorScheme:'light'})
-  await expect(page.locator('html')).toHaveAttribute('data-palette','light')
-  if (browserName === 'chromium' && process.env.PW_CAPTURE_HOME_ACTIVITY) {
-    await page.setViewportSize({width:390,height:844})
-    const offlineBanner = page.getByRole('button',{name:'關閉離線通知'})
-    if (await offlineBanner.isVisible()) await offlineBanner.click()
-    await summary.evaluate(el => el.scrollIntoView({block:'center'}))
-    await page.screenshot({path:'outputs/home-health-activity-iphone.png',animations:'disabled'})
-  }
-  await summary.getByRole('button',{name:'查看健康數據'}).click()
-  await expect(page.getByRole('heading',{name:'健康數據',level:1})).toBeVisible()
-})
-
 test('深色模式、備份下載、清除和完整還原', async ({page}) => {
   await page.goto('./')
   await add(page,'備份測試米飯')
@@ -1099,9 +1009,7 @@ test.describe('趨勢範圍與統計', () => {
     await page.getByRole('combobox',{name:/^指定健康來源/}).selectOption('來源甲')
     await page.getByRole('button',{name:'查看趨勢'}).click()
     await expect(stat('期間累計')).toHaveText('1,000 大卡')
-    await page.getByRole('button',{name:'日常活動',exact:true}).click()
-    await expect(stat('期間累計')).toHaveText('400 步')
-    await expect(stat('最低值')).toHaveText('0 步')
+    await expect(page.getByRole('button',{name:'日常活動',exact:true})).toHaveCount(0)
     await page.getByRole('button',{name:'身體數據',exact:true}).click()
     await page.getByRole('button',{name:/基礎代謝率 BMR.*期間平均/}).click()
     await page.getByRole('button',{name:'設為主圖'}).click()
@@ -1113,110 +1021,6 @@ test.describe('趨勢範圍與統計', () => {
     await expect(page.locator('.recharts-surface')).toHaveCount(0)
   })
 
-  test('活動趨勢五項指標依有效日期統計，保留缺值且匯入後即時更新', async ({page,context}) => {
-    const today = '2027-01-01', recent = '2026-12-29', gap = '2026-12-30', zero = '2026-12-31', legacy = '2026-12-20'
-    const clock = new Date('2026-12-31T16:05:00Z')
-    await page.clock.setFixedTime(clock)
-    await page.goto('./')
-    await nav(page,'趨勢分析').click()
-    await page.getByRole('button',{name:'篩選',exact:true}).click()
-    await page.getByLabel('只統計已完成日期').check()
-    await page.getByRole('button',{name:'查看趨勢'}).click()
-    await page.getByRole('button',{name:'日常活動',exact:true}).click()
-    const main = page.locator('.trend-analysis')
-    const stat = (label:string) => main.locator('.trend-stat').filter({hasText:label}).locator('strong')
-    await expect(main.getByText('尚無紀錄',{exact:true})).toBeVisible()
-    for (const label of ['每日平均','最高值','期間累計','有效天數']) await expect(stat(label)).toHaveText('—')
-    await expect(main.getByLabel('趨勢圖表')).toHaveCount(0)
-
-    const importer = await context.newPage()
-    await importer.clock.setFixedTime(clock)
-    await importer.goto('./')
-    await nav(importer,'健康數據').click()
-    const importActivities = async (activity_daily:object[],body_measurements:object[] = []) => {
-      await importer.getByRole('button',{name:'更新資料',exact:true}).click()
-      await importer.getByRole('button',{name:'匯入健康 JSON'}).click()
-      await importer.getByLabel('貼上 JSON').fill(JSON.stringify({
-        schema_version:1,type:'apple_health_import',timezone:'Asia/Taipei',exported_at:today+'T00:04:00+08:00',
-        range:{start:legacy,end:today},activity_daily,body_measurements,
-      }))
-      await importer.getByRole('button',{name:'預覽匯入'}).click()
-      await includeRestingEnergy(importer)
-      await importer.getByRole('button',{name:'確認匯入健康資料'}).click()
-      await expect(importer.locator('.health-import-result').getByRole('status')).toContainText('健康資料匯入完成')
-    }
-    const watch = {source:'Apple Watch',method:'daily_total'}
-    await importActivities([
-      {date:legacy,...watch,steps:300},
-      {date:recent,...watch,steps:6211,walkingrunningdistance_km:4.116580375879566,flights_climbed:6,active_kcal:191.2730000000001,resting_kcal:1528.446000000001,completeness:'complete'},
-      {date:recent,source:'iPhone',steps:12000,walking_running_distance_km:15},
-      {date:zero,...watch,steps:0,walking_running_distance_km:0,flights_climbed:0,active_kcal:0,resting_kcal:0},
-      {date:today,...watch,steps:100,flights_climbed:1},
-    ],[{date:gap,bmr_kcal:1500}])
-    await expect(stat('期間累計')).toHaveText('6,311 步')
-    await expect(stat('每日平均')).toHaveText('2,104 步')
-    await expect(stat('有效天數')).toHaveText('統計 3 天')
-    for (const preset of ['最近 30 天','最近 90 天','最近 7 天']) {
-      await page.getByRole('button',{name:preset,exact:true}).click()
-      await expect(stat('期間累計')).toHaveText(preset === '最近 7 天' ? '6,311 步' : '6,611 步')
-    }
-    await page.getByRole('button',{name:'自訂範圍'}).click()
-    await page.getByLabel('開始日期').fill(recent)
-    await expect(page.getByText('2026/12/29 至 2027/01/01',{exact:true})).toBeVisible()
-    const choose = async (label:string) => {
-      await page.getByRole('button',{name:new RegExp('^' + label + ' 每日平均')}).click()
-      await page.getByRole('dialog',{name:label + '詳細趨勢'}).getByRole('button',{name:'設為主圖'}).click()
-      await expect(main.getByRole('heading',{name:label,exact:true})).toBeVisible()
-    }
-    await choose('步行及跑步距離')
-    await expect(stat('每日平均')).toHaveText('2.06 km')
-    await expect(stat('最高值')).toHaveText('4.12 km')
-    await expect(stat('期間累計')).toHaveText('4.12 km')
-    await expect(stat('有效天數')).toHaveText('統計 2 天')
-    const bars = main.locator('.recharts-bar-rectangle path')
-    await expect(bars).toHaveCount(2)
-    await bars.first().tap()
-    await expect(main.locator('.trend-tooltip')).toContainText('步行及跑步距離 4.12 km')
-    await expect(main.locator('.trend-tooltip')).toContainText(recent)
-    await main.getByText('查看逐日數值',{exact:true}).click()
-    const daily = (date:string) => main.getByRole('row',{name:new RegExp(date)})
-    await expect(daily(gap)).toContainText('尚無紀錄')
-    await expect(daily(gap).getByRole('cell').nth(1)).toHaveText('—')
-    await expect(daily(zero)).toContainText('0.00 km')
-    await expect(daily(zero)).toContainText('完整性未知')
-
-    await page.getByRole('button',{name:'篩選',exact:true}).click()
-    await page.getByRole('combobox',{name:/指定健康來源/}).selectOption('iPhone')
-    await page.getByRole('button',{name:'查看趨勢'}).click()
-    await expect(stat('期間累計')).toHaveText('15.00 km')
-    await page.getByRole('button',{name:'篩選',exact:true}).click()
-    await page.getByRole('combobox',{name:/指定健康來源/}).selectOption('')
-    await page.getByRole('button',{name:'查看趨勢'}).click()
-    await choose('活動能量')
-    await expect(stat('每日平均')).toHaveText('96 大卡')
-    await expect(stat('期間累計')).toHaveText('191 大卡')
-    await choose('靜態能量')
-    await expect(stat('期間累計')).toHaveText('1,528 大卡')
-    await expect(stat('有效天數')).toHaveText('統計 2 天')
-    await choose('爬樓梯段數')
-    await expect(stat('每日平均')).toHaveText('2.3 段')
-    await expect(stat('期間累計')).toHaveText('7 段')
-    await main.getByText('查看逐日數值',{exact:true}).click()
-    await expect(daily(today)).toContainText('部分紀錄')
-    await importActivities([{date:gap,...watch,flights_climbed:2}])
-    await expect(stat('期間累計')).toHaveText('9 段')
-    await expect(stat('有效天數')).toHaveText('統計 4 天')
-    await importer.close()
-    for (const width of [375,390,430]) {
-      await page.setViewportSize({width,height:844})
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
-    }
-    await page.emulateMedia({colorScheme:'dark'})
-    await expect(page.locator('html')).toHaveAttribute('data-palette','dark')
-    await expect(main.getByLabel('趨勢圖表')).toBeVisible()
-    await page.emulateMedia({colorScheme:'light'})
-    await expect(page.locator('html')).toHaveAttribute('data-palette','light')
-  })
 })
 
 test('UI01 首頁、完整營養資訊、主題與手機版面', async ({page,browserName}) => {
@@ -1262,11 +1066,9 @@ test('UI01 首頁、完整營養資訊、主題與手機版面', async ({page,br
     activity_daily:[{date:'2026-12-16',steps:6240,active_energy_kcal:280,resting_energy_kcal:0}],
   }))
   await page.getByRole('button',{name:'預覽匯入'}).click()
-  await includeRestingEnergy(page)
   await page.getByRole('button',{name:'確認匯入健康資料'}).click()
   await nav(page,'首頁').click()
   await expect(page.getByText('測量日期 2026-12-15')).toBeVisible()
-  await expect(page.locator('.health-tile').filter({hasText:'靜態能量'})).toContainText('0 大卡')
   await expect(page.locator('.sync-line')).toHaveText('最近成功匯入 12/16 12:00')
   await expect(page.locator('.health-summary').getByText('活動數據說明',{exact:true})).toHaveCount(0)
   await expect(page.locator('.health-summary').getByText(/未佩戴 Apple Watch 時/)).toHaveCount(0)
@@ -1507,25 +1309,18 @@ test('UI03 趨勢詳情、健康匯入與測量歷史', async ({page,browserName
   }
   await preview()
   const importDialog = page.getByRole('dialog',{name:'匯入 Apple 健康資料'})
-  await expect(importDialog.locator('.health-import-counts')).toContainText(/每日營養1 天.*每日活動7 天.*身體測量5 筆/)
-  await expect(importDialog.getByText(/日期不明的靜態能量已略過/)).toBeHidden()
+  await expect(importDialog.locator('.health-import-counts')).toContainText(/每日營養1 天.*身體測量5 筆/)
   await importDialog.getByText('匯入詳細資訊',{exact:true}).click()
-  await expect(page.getByText(/日期不明的靜態能量已略過/)).toBeVisible()
   await expect(importDialog.getByText(/沒有每日營養資料：2026-12-10 至 2026-12-15/)).toBeVisible()
-  await expect(page.getByRole('checkbox',{name:'匯入靜態能量'})).not.toBeChecked()
-  await page.getByRole('checkbox',{name:'匯入靜態能量'}).click()
-  await page.getByRole('dialog',{name:'確認匯入靜態能量'}).getByRole('button',{name:'取消',exact:true}).click()
-  await expect(page.getByRole('checkbox',{name:'匯入靜態能量'})).not.toBeChecked()
-  await includeRestingEnergy(page)
+  await expect(page.getByRole('checkbox',{name:'匯入靜態能量'})).toHaveCount(0)
   await capture('health-import')
   await page.getByRole('button',{name:'確認匯入健康資料'}).click()
   const importStatus = page.locator('.health-import-result').getByRole('status')
   await expect(importStatus).toContainText('健康資料匯入完成')
-  await expect(importStatus).toContainText('新增 13 筆 · 更新 0 筆 · 略過 1 筆')
+  await expect(importStatus).toContainText('新增 6 筆 · 更新 0 筆 · 略過 8 筆')
   await preview()
   await importDialog.getByText('匯入詳細資訊',{exact:true}).click()
   await expect(page.getByText(/同日期與來源已有資料/)).toBeVisible()
-  await includeRestingEnergy(page)
   await page.getByRole('button',{name:'確認匯入健康資料'}).click()
   await expect(importStatus).toContainText('資料已匯入，無須重複更新')
   for (const warning of ['關閉備份提醒','關閉離線通知']) {
@@ -1533,7 +1328,6 @@ test('UI03 趨勢詳情、健康匯入與測量歷史', async ({page,browserName
     if (await button.isVisible()) await button.click()
   }
   await expect(page.locator('.health-weight')).toContainText('65.4')
-  await expect(page.locator('.health-steps')).toContainText('6,240')
   for (const width of [375,390,430]) {
     await page.setViewportSize({width,height:844})
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
@@ -1586,8 +1380,7 @@ test('UI03 趨勢詳情、健康匯入與測量歷史', async ({page,browserName
   await expect(page.locator('.trend-analysis').getByRole('heading',{name:'蛋白質',exact:true})).toBeVisible()
   await page.getByRole('button',{name:'身體數據',exact:true}).click()
   await expect(page.locator('.trend-latest .body-change')).toContainText('0.4 公斤')
-  await page.getByRole('button',{name:'日常活動',exact:true}).click()
-  await expect(page.locator('.trend-stat').filter({hasText:'最低值'})).toContainText('0 步')
+  await expect(page.getByRole('button',{name:'日常活動',exact:true})).toHaveCount(0)
 })
 
 test('UI04 設定導覽、個人覆寫、營養建議與整合工具', async ({page,browserName}) => {

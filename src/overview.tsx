@@ -5,7 +5,7 @@ import {
   displayUnit, daysIn, fmt, fmtAmount, longDate, names, nutrientColor, recent, shift, total,
   sources, states, type Food, type Settings,
 } from './domain'
-import { db, selectDaily, setDailyCompleted } from './db'
+import { db, setDailyCompleted } from './db'
 import { Empty, Field, Modal, Warning, dateLabel, useSubmit } from './ui'
 import { FoodCalendar } from './food-calendar'
 import { FoodList } from './food'
@@ -17,15 +17,6 @@ const MergeFoods = lazy(async () => ({default:(await import('./meals')).MergeFoo
 const healthSyncTime = new Intl.DateTimeFormat('zh-TW',{
   timeZone:'Asia/Taipei',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23',
 })
-const dashboardActivity = [
-  ['steps','步數','步'],
-  ['walking_running_distance_km','步行及跑步距離','km'],
-  ['flights_climbed','爬樓梯段數','段'],
-  ['active_energy_kcal','活動能量','大卡'],
-  ['resting_energy_kcal','靜態能量','大卡'],
-] as const
-const dashboardActivityKeys = dashboardActivity.map(([key]) => key)
-
 function Meals({foods, settings, open, openMeal, rich}: {foods:Food[], settings:Settings, open:(food:Food)=>void, openMeal:(id:string)=>void, rich?:boolean}) {
   const groups = new Map<string,Food[]>()
   for (const row of foods) {
@@ -95,20 +86,14 @@ export function Dashboard({date, calendarToday, change, settings, foods, add, in
 }) {
   const daily = foods.filter(f => f.date === date)
   const health = useLiveQuery(async () => {
-    const activity = await db.healthActivityDaily.where('date').equals(date).toArray()
     const body = bodyMeasurementIndex(await db.bodyMeasurements.where('date').belowOrEqual(date).toArray())
     const last = await db.healthImportHistory.orderBy('at').last()
-    return {forDate:date, activity:selectDaily(activity,dashboardActivityKeys,date), body, last}
+    return {forDate:date, body, last}
   }, [date])
   const bodyCards = (['weight_kg','body_fat_percent','bmi'] as const).map((key,i) => {
     const reading = health?.forDate === date ? health.body.latest(key) : undefined
     return {key,label:['最近體重','最近體脂率','BMI'][i], value:reading?.value, unit:['公斤','%',''][i], row:reading?.row,delta:reading?.delta}
   })
-  const activeCards = dashboardActivity.map(([key,label,unit]) => {
-    const row = health?.forDate === date ? health.activity[key] : undefined
-    return {key,label,value:row?.[key],unit,row}
-  })
-  const activitySources = [...new Set(activeCards.flatMap(({row}) => row ? [row.source] : []))]
   return <>
     <FoodDateHeading title="每日總覽" {...{date,calendarToday,change,foods,settings}}/>
     <div className="dashboard-grid">
@@ -128,14 +113,7 @@ export function Dashboard({date, calendarToday, change, settings, foods, add, in
           </div>)}</div>
           <BodyMeasurementSources items={bodyCards}/>
         </section>
-        <section className="health-summary-activity" aria-labelledby="overview-activity-heading">
-          <div className="between wrap"><h3 id="overview-activity-heading">每日活動</h3><time className="muted" dateTime={date}>{date}</time></div>
-          <dl className="activity-summary">{activeCards.map(({key,label,value,unit},index) => <div className="health-tile" key={key} data-primary={index < 2 || undefined}>
-            <dt>{label}</dt><dd>{fmtAmount(value,key,unit)}</dd>
-          </div>)}</dl>
-        </section>
         <div className="health-summary-meta muted">
-          {activitySources.length > 0 && <p>活動來源 {activitySources.join('、')}</p>}
           <p className="sync-line">{health?.last ? <>最近成功匯入 <time dateTime={health.last.at} title={new Date(health.last.at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})}>{healthSyncTime.format(new Date(health.last.at))}</time></> : '尚未匯入 Apple 健康資料'}</p>
         </div>
         <button className="button plain" onClick={() => navigate('health')} aria-label="查看健康數據">查看健康數據 <ArrowRight size={16}/></button>

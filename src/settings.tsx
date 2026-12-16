@@ -2,7 +2,7 @@ import { useLiveQuery } from "dexie-react-hooks"
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Copy, Database, Download, Monitor, Moon, Sun, Trash2 } from 'lucide-react'
 import {
-  bodyLabels, daysIn, errorText, factors, fmt, fmtAmount, keys, names, now, recent, settingsSchema, today, total, displayUnit, nutrientColor,
+  bodyLabels, daysIn, errorText, factors, fmt, fmtAmount, keys, names, now, recent, settingsSchema, supportedHealthSample, today, total, displayUnit, nutrientColor,
   goalBodyKeys, goalBodyOverrides, latestGoalMeasurements, shortcut, type GoalBodyKey,
   type Nutrient, type Range, type Settings,
 } from './domain'
@@ -111,9 +111,8 @@ function Storage({settings,notify,analysis}: {settings:Settings,notify:Notify,an
     if (kind === 'food') rows = (await db.foodEntries.toArray()).map(cleanPhoto)
     else rows = [
       ...(await db.bodyMeasurements.toArray()).map(row => ({kind:'身體測量',...row})),
-      ...(await db.healthActivityDaily.toArray()).map(row => ({kind:'Apple 健康活動',...row})),
       ...(await db.healthNutritionDaily.toArray()).map(row => ({kind:'Apple 健康營養',...row})),
-      ...(await db.healthSamples.toArray()).map(row => ({kind:'Apple 健康樣本',...row})),
+      ...(await db.healthSamples.toArray()).filter(row => supportedHealthSample(row.metric)).map(row => ({kind:'Apple 健康樣本',...row})),
     ]
     download('ai-nutrition-' + kind + '-' + today() + '.csv', chineseCsv(rows), 'text/csv')
   })
@@ -145,7 +144,7 @@ function Storage({settings,notify,analysis}: {settings:Settings,notify:Notify,an
             {label:'飲食紀錄',count:data.foodEntries.length},
             {label:'常用與收藏',count:data.foodTemplates.length},
             {label:'身體測量',count:data.bodyMeasurements.length},
-            {label:'Apple 健康資料',count:data.healthNutritionDaily.length + data.healthActivityDaily.length + data.healthSamples.length},
+            {label:'Apple 健康資料',count:data.healthNutritionDaily.length + data.healthSamples.filter(row => supportedHealthSample(row.metric)).length},
             {label:'每日完成狀態',count:data.dailyStatuses.length},
             {label:'設定',count:data.userSettings.length},
             {label:'照片',count:data.photos.length},
@@ -208,7 +207,6 @@ function AnalysisExport({close,settings,notify}:{close:()=>void,settings:Setting
         .map(({id: _id,notes: _notes,sample_id: _sample,...row}) => row) : undefined
       const apple = types.apple ? {
         nutrition:(await db.healthNutritionDaily.where('date').between(range.start,range.end,true,true).toArray()).map(({id: _id,...row}) => row),
-        activity:(await db.healthActivityDaily.where('date').between(range.start,range.end,true,true).toArray()).map(({id: _id,...row}) => row),
       } : undefined
       return {schema_version:1, type:'nutrition_analysis', timezone:'Asia/Taipei',range,goals:Object.fromEntries(keys.map(key => [key,activeGoal(settings,key,today())])),goal_reference_date:today(),daily,body,apple}
     })
@@ -216,14 +214,13 @@ function AnalysisExport({close,settings,notify}:{close:()=>void,settings:Setting
       ...keys.filter(key => data.goals[key] != null).map(key => names[key] + '目前設定（' + data.goal_reference_date + '） ' + data.goals[key]),
       ...(data.daily ?? []).flatMap(d => ['\n' + d.date + ' · ' + d.status, ...keys.map(k => names[k] + ' ' + (d.totals[k] == null ? '—' : d.totals[k] + ' ' + displayUnit(k))),
         ...d.entries.map(r => r.meal + '　' + r.food + (r.estimated ? '（估算）' : ''))]),
-      ...([['身體數據',data.body],['Apple 健康營養',data.apple?.nutrition],['Apple 健康活動',data.apple?.activity]] as const).flatMap(([title,rows]) => rows ? ['\n' + title,...rows.map(r =>
+      ...([['身體數據',data.body],['Apple 健康營養',data.apple?.nutrition]] as const).flatMap(([title,rows]) => rows ? ['\n' + title,...rows.map(r =>
         Object.entries(r).filter(([,v]) => v != null).map(([k,v]) => k + ' ' + (typeof v === 'object' ? JSON.stringify(v) : String(v))).join('　'))] : []),
     ].join('\n')
     const table = chineseCsv([
       ...(data.daily ?? []).flatMap(d => [{kind:'每日總量',date:d.date,status:d.status,...d.totals},...d.entries.map(row => ({kind:'飲食',date:d.date,...row}))]),
       ...(data.body ?? []).map(row => ({kind:'身體數據',...row})),
       ...(data.apple?.nutrition ?? []).map(row => ({kind:'Apple 健康營養',...row})),
-      ...(data.apple?.activity ?? []).map(row => ({kind:'Apple 健康活動',...row})),
     ])
     setPreview({json:JSON.stringify(data,null,2),summary,table})
   })

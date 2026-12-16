@@ -7,7 +7,7 @@
 .analysis-heading .button:focus-visible {outline-color:var(--on-forest)}
 .trend-controls {gap:var(--space-2)}
 .trend-controls .segments {width:100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
-.trend-controls .category-segments {grid-template-columns:repeat(3,minmax(0,1fr))}
+.trend-controls .category-segments {grid-template-columns:repeat(2,minmax(0,1fr))}
 .trend-controls .segments button {justify-content:center;text-align:center;padding-inline:3px}
 .trend-controls .range-picker > .form-grid {margin-top:var(--space-2)}
 .trend-analysis {border-top-width:4px;padding-block:var(--space-3)}
@@ -29,13 +29,12 @@
 .health-sparkline {display:block;width:100px;height:44px;color:var(--accent);flex:none}
 .health-weight {display:flex;align-items:center;gap:var(--space-2);padding:var(--space-4);text-align:left;color:var(--text);background:linear-gradient(118deg,var(--health-start),var(--health-end));border:1px solid var(--line);border-radius:var(--radius-hero)}
 .health-weight > span {flex:1;min-width:0;overflow-wrap:anywhere}
-.health-weight small,.health-steps small,.body-metric small {display:block;color:var(--tinted-muted);font-size:.81rem}
-.health-weight strong,.health-steps strong {display:block;font-size:clamp(1.55rem,8vw,2.4rem);line-height:1.25;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-.health-weight em,.health-steps em,.body-metric em,.metric-highlights em {font-size:.83rem;font-style:normal;font-weight:550}
+.health-weight small,.body-metric small {display:block;color:var(--tinted-muted);font-size:.81rem}
+.health-weight strong {display:block;font-size:clamp(1.55rem,8vw,2.4rem);line-height:1.25;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.health-weight em,.body-metric em,.metric-highlights em {font-size:.83rem;font-style:normal;font-weight:550}
 .health-metric-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-2)}
 .body-metric {display:grid;align-content:start;text-align:left;gap:var(--space-1);min-width:0;padding:var(--space-3);border:1px solid var(--line);border-radius:var(--radius-control);background:color-mix(in srgb,var(--metric-tone) var(--nutrient-tint),var(--nutrient-surface));color:var(--text);overflow-wrap:anywhere}
 .body-metric strong {font-size:clamp(1.14rem,5vw,1.38rem);font-variant-numeric:tabular-nums}
-.health-steps {background:var(--soft);padding:var(--space-3);border-radius:var(--radius-control)}
 .health-extra-metrics .quick-link small,.health-record-links .quick-link small {margin-inline-start:auto;text-align:end}
 .health-record-links .quick-link small {margin-top:3px}
 .health-record-links .quick-link:last-child {border-bottom:0}

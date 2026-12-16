@@ -95,12 +95,12 @@ it('Apple 匯入回報實際新增、更新、略過，交易失敗不回報成�
   expect(await importHealth(newer,db)).toMatchObject({added:0,updated:1,skipped:1,duplicate:false})
   const older = batch({exported_at:'2026-12-14T10:00:00+08:00'})
   expect(await importHealth(older,db)).toMatchObject({added:0,updated:0,skipped:1,duplicate:false})
-  const broken = batch({nutrition_daily:[{date,source:'新來源',calories:150}],activity_daily:[{date,steps:1}]})
+  const broken = batch({nutrition_daily:[{date,source:'新來源',calories:150}],body_measurements:[{date,weight_kg:66}]})
   const fail = () => {throw Error('模擬匯入交易失敗')}
-  db.healthActivityDaily.hook('creating',fail)
+  db.bodyMeasurements.hook('creating',fail)
   try {
     await expect(importHealth(broken,db)).rejects.toThrow('模擬匯入交易失敗')
-  } finally {db.healthActivityDaily.hook('creating').unsubscribe(fail)}
+  } finally {db.bodyMeasurements.hook('creating').unsubscribe(fail)}
   expect(await db.healthNutritionDaily.count()).toBe(1)
   expect(await db.healthImportHistory.count()).toBe(2)
 })
@@ -145,13 +145,11 @@ it('逐欄採用較新且同等品質的每日彙總，保留缺值與其他來�
     ],
   }),db)
   await importHealth(newest,db)
-  const nutrition = await db.healthNutritionDaily.toArray(), activity = await db.healthActivityDaily.toArray()
+  const nutrition = await db.healthNutritionDaily.toArray()
   const n = selectDaily(nutrition,['calories','protein','saturated_fat'],date,source)
   expect([n.calories?.calories,n.protein?.protein,n.saturated_fat?.saturated_fat]).toEqual([0,13,2])
   expect(selectDaily(nutrition,['calories'],date,'來源 B').calories?.calories).toBe(900)
-  const a = selectDaily(activity,['steps','active_energy_kcal','walking_running_distance_km'],date,source)
-  expect([a.steps?.steps,a.active_energy_kcal?.active_energy_kcal,a.walking_running_distance_km?.walking_running_distance_km]).toEqual([0,95,4])
-  expect(selectDaily(activity,['steps'],'2026-12-15',source).steps?.steps).toBe(9)
+  expect(await db.healthActivityDaily.count()).toBe(0)
   expect(await db.healthImportHistory.count()).toBe(2)
 })
 
@@ -182,49 +180,27 @@ it('有穩定識別的身體測量只更新有效欄位，保留手動及不同�
   expect(await db.bodyMeasurements.get('manual')).toMatchObject(manual)
 })
 
-it('身體與活動匯入保留來源與指紋，活動來源不相加', async () => {
-  const data = batch({body_measurements:[{date:'2026-12-14',weight_kg:70,source:'秤'}],activity_daily:[
-    {date:'2026-12-14',steps:300,source:'手錶',method:'estimate'},
-    {date:'2026-12-14',steps:200,source:'手機',method:'selected_source'},
-  ],samples:[{date:'2026-12-14',source:'手錶',metric:'steps',unit:'步',value:350,sample_id:'stable'}]})
-  await importHealth(data,db)
-  await importHealth(data,db)
-  expect(await db.bodyMeasurements.count()).toBe(1)
-  expect(await db.healthSamples.count()).toBe(1)
-  expect(selectDaily(await db.healthActivityDaily.toArray(),['steps'],'2026-12-14').steps?.steps).toBe(200)
-  expect((await db.healthImportHistory.toArray())[0].approximate).toBe(true)
-})
-it('Apple 健康活動保留距離精度與爬樓梯段數，重匯、缺值與備份還原皆相容', async () => {
-  const date = '2026-12-16', source = 'Apple Watch'
+it('舊活動紀錄可從備份還原，新匯入只保留營養與身體資料', async () => {
+  const date = '2026-12-16', source = 'Apple Watch', exportedAt = date + 'T20:00:00+08:00'
+  const range = {start:date,end:date}
   const distance = 4.116580375879566
   const weight = 79.40000000000001
   const food = {...newFood(date),food:'原始精度測試',calories:1234.26}
   await db.foodEntries.add(food)
-  const range = {start:'2026-12-13',end:date}
-  const row = {date,source,steps:6211,active_kcal:191.2730000000001,resting_kcal:1528.446000000001,
-    walkingrunningdistance_km:distance,flights_climbed:6,completeness:'unknown'}
-  const incoming = batch({range,exported_at:date + 'T20:00:00+08:00',activity_daily:[row],body_measurements:[{date,weight_kg:weight}]})
-  await importHealth(incoming,db)
-  await importHealth(incoming,db)
-  await importHealth(batch({range,activity_daily:[{date,source:'無活動數值',steps:null}]}),db)
-  expect(await db.healthActivityDaily.count()).toBe(1)
-  expect((await db.healthActivityDaily.toArray())[0]).toMatchObject({date,source,completeness:'partial',
-    steps:6211,active_energy_kcal:row.active_kcal,resting_energy_kcal:row.resting_kcal,
-    walking_running_distance_km:distance,flights_climbed:6})
-
-  await importHealth(batch({range,exported_at:date + 'T21:00:00+08:00',activity_daily:[
-    {date,source,steps:6211,walking_running_distance_km:null},
-    {date:'2026-12-15',source,walking_running_distance_km:0,flights_climbed:0},
-  ]}),db)
-  const metrics = ['walking_running_distance_km','flights_climbed'] as const
+  const legacyRow = {id:'old-activity',date,source,exportedAt,range,steps:0,flights_climbed:6,walking_running_distance_km:distance}
+  const initial = JSON.parse(await createBackup(false,db))
+  initial.data.healthActivityDaily = [legacyRow]
+  await restoreBackup(JSON.stringify(initial),'replace',db)
   const snapshots = await db.healthActivityDaily.toArray()
-  const selected = selectDaily(snapshots,metrics,date,source)
-  expect(selected.walking_running_distance_km?.walking_running_distance_km).toBe(distance)
-  expect(selected.flights_climbed?.flights_climbed).toBe(6)
-  const zero = selectDaily(snapshots,metrics,'2026-12-15',source)
-  expect(zero.walking_running_distance_km?.walking_running_distance_km).toBe(0)
-  expect(zero.flights_climbed?.flights_climbed).toBe(0)
-
+  expect(snapshots).toMatchObject([legacyRow])
+  const incoming = batch({range,exported_at:exportedAt,nutrition_daily:[{date,calories:0}],body_measurements:[{date,weight_kg:weight}]})
+  const withActivity = {...incoming,activity_daily:snapshots,samples:[
+    {date,source,metric:'exercise_minutes',unit:'分鐘',value:5},
+    {date,source,metric:'weight_kg',unit:'kg',value:weight},
+  ]}
+  expect(await importHealth(withActivity,db)).toMatchObject({added:3,skipped:2})
+  expect(await importHealth(withActivity,db)).toMatchObject({duplicate:true})
+  expect(await db.healthSamples.toArray()).toMatchObject([{metric:'weight_kg'}])
   for (const includePhotos of [true,false]) {
     const backup = await createBackup(includePhotos,db)
     await restoreBackup(backup,'replace',db)
@@ -233,14 +209,12 @@ it('Apple 健康活動保留距離精度與爬樓梯段數，重匯、缺值與�
     expect((await db.bodyMeasurements.toArray())[0]?.weight_kg).toBe(weight)
   }
   const legacy = JSON.parse(await createBackup(true,db))
-  legacy.data.healthActivityDaily = legacy.data.healthActivityDaily.filter((item: {date:string; exportedAt:string}) =>
-    item.date === date && item.exportedAt.includes('T21:'))
   for (const item of legacy.data.healthActivityDaily) {
     delete item.walking_running_distance_km
     delete item.flights_climbed
   }
   await restoreBackup(JSON.stringify(legacy),'replace',db)
-  expect(await db.healthActivityDaily.toArray()).toContainEqual(expect.objectContaining({date,source,steps:6211,
+  expect(await db.healthActivityDaily.toArray()).toContainEqual(expect.objectContaining({date,source,steps:0,
     walking_running_distance_km:null,flights_climbed:null}))
 })
 
@@ -307,7 +281,7 @@ it('完整備份還原各資料表，舊版備份補齊相容欄位並保留匯�
   await importHealth(batch({
     body_measurements:[{date,weight_kg:65,bmr_kcal:1400}],
     activity_daily:[{date,steps:0,active_energy_kcal:null}],
-    samples:[{date,source:'測試來源',metric:'steps',value:0,unit:'步'}],
+    samples:[{date,source:'測試來源',metric:'weight_kg',value:65,unit:'kg'}],
   }),db)
   await saveFoodBatch(parseFood(JSON.stringify({id:'external',food:'測試餐點',date,trans_fat:0})),true,db)
   const [food] = await db.foodEntries.toArray()
@@ -318,6 +292,9 @@ it('完整備份還原各資料表，舊版備份補齊相容欄位並保留匯�
   await db.medicalCheckups.add({id:'lab',date,item:'測試健檢',result:'測試結果',unit:'',reference:'',notes:'',photoId:'photo'})
   await db.dailyStatuses.add({date,completed:true})
   await db.userSettings.add({...defaults,plan:'維持體重',goals:{...empty(),calories:2000,trans_fat:0},goalsSince:date,bodyOverrides:{height_cm:170},addedSugar:20})
+  const archived = JSON.parse(await createBackup(true,db))
+  archived.data.healthActivityDaily = [{id:'legacy-activity',date,source:'舊來源',steps:0,exportedAt:at,range:{start:date,end:date}}]
+  await restoreBackup(JSON.stringify(archived),'replace',db)
   const full = await createBackup(true,db)
   const snapshot = inspectBackup(full).data
   expect(Object.values(snapshot).every(rows => rows.length > 0)).toBe(true)
@@ -378,36 +355,8 @@ it.each([1,2])('v%i 到 v3 migration 保留飲食、照片、收藏、健康、�
   expect(photo && await photoBlob(photo).text()).toBe('legacy-photo')
 })
 
-it('keeps Taipei activity dates, real zero, and historical snapshots separate', async () => {
-  const {previewHealthImport,filterRestingEnergy,isBackfilledMeasurement,bodySchema} = await import('../src/domain')
-  const raw = JSON.stringify({
-    schema_version:1,type:'apple_health_import',timezone:'Asia/Taipei',exported_at:'2026-12-14T17:00:00Z',
-    range:{start:'2026-12-13',end:'2026-12-15'},
-    activitydaily:[
-      {day:'2026-12-13',stepCount:77}, {date:'2026-12-13',steps:78},
-      {date:'2026-12-14',steps:0,activekcal:5,restingkcal:null,source:'手錶'},
-      {date:'2026-12-14',steps:0,activekcal:5,restingkcal:null,source:'手錶'},
-      {restingkcal:1400},
-      {date:'2026-12-15',resting_kcal:800,source:'手機'},
-    ],
-  })
-  const {batch:preview,skipped} = previewHealthImport(raw)
-  expect(skipped.join(' ')).toContain('欄位衝突')
-  expect(skipped.join(' ')).toContain('日期不明的靜態能量')
-  expect(preview.exported_at).toBe('2026-12-14T17:00:00Z')
-  const filtered = filterRestingEnergy(preview,false)
-  await importHealth(filtered,db)
-  await importHealth(filtered,db)
-  let rows = await db.healthActivityDaily.toArray()
-  expect(rows).toHaveLength(1)
-  expect(selectDaily(rows,['steps','active_energy_kcal','resting_energy_kcal'],'2026-12-14').steps?.steps).toBe(0)
-  expect(selectDaily(rows,['steps','active_energy_kcal','resting_energy_kcal'],'2026-12-14').active_energy_kcal?.active_energy_kcal).toBe(5)
-  expect(selectDaily(rows,['steps','active_energy_kcal','resting_energy_kcal'],'2026-12-14').resting_energy_kcal).toBeNull()
-  expect(selectDaily(rows,['steps'],'2026-12-15').steps).toBeNull()
-  await importHealth(filterRestingEnergy(preview,true),db)
-  rows = await db.healthActivityDaily.toArray()
-  expect(selectDaily(rows,['resting_energy_kcal'],'2026-12-15').resting_energy_kcal?.resting_energy_kcal).toBe(800)
-  expect((await db.healthImportHistory.toArray())[0].timezone).toBe('Asia/Taipei')
+it('uses Taipei measurement dates to identify backfilled records', async () => {
+  const {isBackfilledMeasurement,bodySchema} = await import('../src/domain')
   const body = bodySchema.parse({id:'example',date:'2026-12-14',recordedAt:'2026-12-14T17:00:00Z',notes:'',calculatedBMI:false,calculatedRatio:false})
   expect(isBackfilledMeasurement(body)).toBe(true)
 })

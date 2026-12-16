@@ -1,8 +1,8 @@
 import Dexie, { type Table } from 'dexie'
 import { z } from 'zod'
 import {
-  activityMetricKeys, activityRow, bodyKeys, bodySchema, dbPhotoSchema, defaults, duplicate, foodSchema, id, appleKeys, labSchema,
-  mealGroupSchema, mealPlacementSchema, now, rangeSchema, readJson, sampleSchema, settingsSchema, stamp, states, statusSchema, templateSchema, nutritionRow,
+  activityRow, bodyKeys, bodySchema, dbPhotoSchema, defaults, duplicate, foodSchema, id, appleKeys, labSchema,
+  mealGroupSchema, mealPlacementSchema, now, rangeSchema, readJson, sampleSchema, settingsSchema, stamp, states, supportedHealthSample, statusSchema, templateSchema, nutritionRow,
   type Body, type Food, type HealthImport, type Lab, type Settings, type Template, type Range, type MealPlacement,
 } from './domain'
 
@@ -226,27 +226,24 @@ export function selectDaily<T extends Snapshot, K extends keyof T>(rows: T[], fi
   const ordered = rows.filter(r => r.date === date && (!source || r.source === source)).sort((a,b) => compareSnapshots(b,a))
   return Object.fromEntries(fields.map(k => [k, ordered.find(row => row[k] != null) ?? null])) as Record<K, T | null>
 }
-export async function importHealth(batch: HealthImport, database = db) {
+export async function importHealth(input: HealthImport, database = db) {
+  const batch = {...input, activity_daily:[], samples:input.samples.filter(row => supportedHealthSample(row.metric))}
   const exportedAt = batch.exported_at
   const range = batch.range
   const nutritionRows = batch.nutrition_daily.filter(row => appleKeys.some(key => row[key] != null))
-  const activityRows = batch.activity_daily.filter(row => activityMetricKeys.some(key => row[key] != null))
   const bodyRows = batch.body_measurements.filter(row => bodyKeys.some(key => row[key] != null))
-  const records = [...nutritionRows,...activityRows,...bodyRows,...batch.samples]
-  const counts = {added:0,updated:0,skipped:batch.nutrition_daily.length + batch.activity_daily.length + batch.body_measurements.length - nutritionRows.length - activityRows.length - bodyRows.length,duplicate:false}
+  const records = [...nutritionRows,...bodyRows,...batch.samples]
+  const counts = {added:0,updated:0,skipped:input.nutrition_daily.length + input.activity_daily.length + input.body_measurements.length + input.samples.length - records.length,duplicate:false}
   if (!records.length) return counts
   const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(batch)))
   const importId = 'apple:' + Array.from(new Uint8Array(digest),byte => byte.toString(16).padStart(2,'0')).join('')
   return database.transaction('rw', [
-    database.healthNutritionDaily, database.healthActivityDaily, database.bodyMeasurements,
+    database.healthNutritionDaily, database.bodyMeasurements,
     database.healthSamples, database.healthImportHistory,
   ], async () => {
     if (await database.healthImportHistory.get(importId)) return {...counts,duplicate:true,skipped:counts.skipped + records.length}
     for (const row of nutritionRows) {
       counts[await upsertSnapshot(database.healthNutritionDaily, row, appleKeys, {exportedAt, range})]++
-    }
-    for (const row of activityRows) {
-      counts[await upsertSnapshot(database.healthActivityDaily, row, activityMetricKeys, {exportedAt, range})]++
     }
     for (const row of bodyRows) {
       const fingerprint = JSON.stringify([row.date, row.time ?? null, ...Object.entries(row).filter(([key]) => !['date', 'time', 'sample_id', 'source'].includes(key))])
@@ -274,7 +271,7 @@ export async function importHealth(batch: HealthImport, database = db) {
       id: importId, at: now(), count: counts.added + counts.updated, range, exportedAt, timezone:batch.timezone,
       sources: [...new Set(records.map(r => r.source))], unsupported: batch.unsupported,
       approximate: [...bodyRows, ...batch.samples].some(r => !r.sample_id) ||
-        [...nutritionRows, ...activityRows].some(r => r.method !== 'daily_total' || r.completeness !== 'complete'),
+        nutritionRows.some(r => r.method !== 'daily_total' || r.completeness !== 'complete'),
     })
     return counts
   })

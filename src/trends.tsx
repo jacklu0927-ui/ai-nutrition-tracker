@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { Activity, ChevronRight } from 'lucide-react'
 import { Area, Bar, Cell, ComposedChart, Line, CartesianGrid, Rectangle, ResponsiveContainer, Tooltip, XAxis, YAxis, type BarRectangleItem } from 'recharts'
 import type { CSSProperties } from 'react'
-import { activityLabels, appleKeys, nutrientColor, displayUnit, bodyKeys, bodyLabels, daysIn, fmt, fmtAmount, keys, names, recent,
+import { appleKeys, nutrientColor, displayUnit, bodyKeys, bodyLabels, daysIn, fmt, fmtAmount, keys, names, recent,
   type Food, type Nutrient, type Range, type Settings,
 } from './domain'
 import {activeGoal} from "./nutrition-goals"
@@ -14,15 +14,11 @@ import { bodyMeasurementIndex,type BodyKey } from './body-changes'
 import { BodyChange } from './body-change-view'
 import { trendAxis } from './trend-axis'
 
-const chartActivity = ['steps','walking_running_distance_km','flights_climbed','active_energy_kcal','resting_energy_kcal'] as const
-type Metric = Nutrient | typeof bodyKeys[number] | typeof chartActivity[number]
-type Category = 'nutrition'|'body'|'activity'
-const display = {...names,sugar:'糖（總糖）',...bodyLabels,...activityLabels,
-  walking_running_distance_km:'步行及跑步距離',flights_climbed:'爬樓梯段數',
-  active_energy_kcal:'活動能量',resting_energy_kcal:'靜態能量',
-}
+type Metric = Nutrient | typeof bodyKeys[number]
+type Category = 'nutrition'|'body'
+const display = {...names,sugar:'糖（總糖）',...bodyLabels}
 const shortDate = (date:string) => date.slice(5).replace('-','/')
-const categories = [['nutrition','飲食營養'],['body','身體數據'],['activity','日常活動']] as const
+const categories = [['nutrition','飲食營養'],['body','身體數據']] as const
 const bodyGroups = [
   {name:'基本身體數據',tone:'var(--nutrient-protein)',keys:['weight_kg','height_cm','bmi']},
   {name:'身體組成',tone:'var(--nutrient-sugar)',keys:['body_fat_percent','fat_mass_kg','water_percent','visceral_fat_level']},
@@ -31,12 +27,9 @@ const bodyGroups = [
   {name:'身體圍度',tone:'var(--nutrient-fiber)',keys:['waist_cm','hip_cm','waist_hip_ratio']},
 ] as const
 const metricUnit = (metric:Metric) => keys.includes(metric as Nutrient) ? displayUnit(metric as Nutrient)
-  : metric === 'steps' ? '步' : metric === 'walking_running_distance_km' ? 'km' : metric === 'flights_climbed' ? '段'
-    : metric === 'active_energy_kcal' || metric === 'resting_energy_kcal' ? '大卡' : display[metric].match(/（([^）]+)）$/)?.[1] ?? ''
+  : display[metric].match(/（([^）]+)）$/)?.[1] ?? ''
 const metricTone = (metric:Metric) => keys.includes(metric as Nutrient) ? nutrientColor(metric as Nutrient)
-  : metric === 'active_energy_kcal' ? 'var(--nutrient-calories)' : metric === 'resting_energy_kcal' ? 'var(--nutrient-fat)'
-    : metric === 'walking_running_distance_km' ? 'var(--nutrient-protein)' : metric === 'flights_climbed' ? 'var(--nutrient-fiber)'
-      : bodyGroups.find(group => group.keys.some(key => key === metric))?.tone ?? 'var(--accent)'
+  : bodyGroups.find(group => group.keys.some(key => key === metric))?.tone ?? 'var(--accent)'
 function displayReading(metric:Metric,value:number|null,average = false) {
   return fmtAmount(value,metric,metricUnit(metric),average ? 'average' : undefined)
 }
@@ -67,11 +60,11 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
   const range = useMemo(() => activePreset === 'custom' ? activeCustom : recent(activePreset,calendarToday),[activePreset,activeCustom,calendarToday])
   const mode = category === 'nutrition' ? nutritionSource : category
   const rows = useLiveQuery(async () => ({
-    body: await db.bodyMeasurements.toArray(), apple: await db.healthNutritionDaily.toArray(), activity: await db.healthActivityDaily.toArray(),
+    body: await db.bodyMeasurements.toArray(), apple: await db.healthNutritionDaily.toArray(),
     marked: await db.dailyStatuses.toArray(),
   }), [])
   const bodyComparisons = useMemo(() => bodyMeasurementIndex(rows?.body ?? []),[rows?.body])
-  const metrics: readonly Metric[] = mode === 'body' ? bodyKeys : mode === 'activity' ? chartActivity : mode === 'apple' ? appleKeys : keys
+  const metrics: readonly Metric[] = mode === 'body' ? bodyKeys : mode === 'apple' ? appleKeys : keys
   const requestedMetric = detailMetric ?? chosenMetric
   const metric = metrics.includes(requestedMetric) ? requestedMetric : metrics[0]
   const metricColor = metricTone(metric)
@@ -80,7 +73,7 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
     let days: string[]
     try { days = daysIn(range) } catch { return null }
     const completedDates = new Set(rows?.marked.filter(row => row.completed).map(row => row.date))
-    const meals = byDay(foods), apple = byDay(rows?.apple ?? []), bodies = byDay(bodyComparisons.rows), activity = byDay(rows?.activity ?? [])
+    const meals = byDay(foods), apple = byDay(rows?.apple ?? []), bodies = byDay(bodyComparisons.rows)
     return new Map(metrics.map(metric => [metric,days.map(date => {
       let value: number | null = null
       let detail = ''
@@ -106,14 +99,6 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
         value = reading?.value ?? null
         detail = reading?.row.source ?? ''
       }
-      if (mode === 'activity') {
-        const key = metric as typeof chartActivity[number]
-        const row = selectDaily(activity.get(date) ?? [],[key],date,source)[key]
-        value = row?.[key] ?? null
-        detail = row?.source ?? ''
-        quality = row?.completeness === 'partial' ? '部分紀錄'
-          : row?.completeness === 'unknown' ? '完整性未知' : row ? '完整' : '尚無紀錄'
-      }
       return {date, value, detail, quality, goal:category === 'nutrition' ? activeGoal(settings,metric as Nutrient,date,calendarToday) : null}
     })]))
   }, [range,mode,metrics,completed,rows,bodyComparisons,foods,source,category,settings,calendarToday])
@@ -121,22 +106,22 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
   const valid = data?.filter(numeric) ?? []
   const values = valid.map(row => row.value)
   const sum = values.reduce((a,b) => a+b,0)
-  const stats = values.length || (mode === 'activity' && data) ? [
+  const stats = values.length ? [
     [mode === 'body' ? '期間平均' : '每日平均', values.length ? sum / values.length : null],
     ['最高值', values.length ? Math.max(...values) : null], ['最低值', values.length ? Math.min(...values) : null],
     ...(mode === 'body' ? [] : [['期間累計',values.length ? sum : null]] as const),
   ] as const : []
   const hasIncomplete = data?.some(row => row.quality)
   const adoptedSources = [...new Set(data?.filter(row => row.value != null && row.detail).map(row => row.detail))]
-  const sources = [...new Set((mode === 'apple' ? rows?.apple : rows?.activity)?.map(r => r.source) ?? [])]
+  const sources = [...new Set(rows?.apple?.map(r => r.source) ?? [])]
   function changeCategory(value:Category) {
-    setCategory(value);setSource('');setMetric(value === 'body' ? 'weight_kg' : value === 'activity' ? 'steps' : 'calories')
+    setCategory(value);setSource('');setMetric(value === 'body' ? 'weight_kg' : 'calories')
   }
   const latest = mode === 'body' && data ? bodyComparisons.latest(metric as BodyKey,range.end,range.start) : undefined
   const hasGoal = data?.some(row => row.goal != null)
   const chartValues = [...values,...(data?.flatMap(row => row.goal == null ? [] : [row.goal]) ?? [])]
   const axis = values.length ? trendAxis(mode === 'body' ? Math.min(...chartValues) : 0,Math.max(...chartValues),metric) : undefined
-  const barMetric = mode === 'activity' || metric === 'calories'
+  const barMetric = metric === 'calories'
   const dates = <RangePicker range={range} change={detailMetric ? setDetailCustom : setCustomRange} selection={{preset:activePreset,today:calendarToday,change:next => {
     const changeCustom = detailMetric ? setDetailCustom : setCustomRange
     const changePreset = detailMetric ? setDetailPreset : setPreset
@@ -170,7 +155,7 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
         {(mode === 'apple' || mode === 'local') && hasIncomplete && <Notice>{values.length > 0 ? '部分日期的營養資料不完整或完整性未確認。' : '此項營養資料在所選範圍內未填。'}</Notice>}
         {stats.length > 0 && <div className="trend-stat-grid">{stats.map(([label,value],index) => <div key={label} className="trend-stat" data-primary={index === 0}><small>{label}</small><strong>{reading(value,index === 0)}</strong></div>)}
           <div className="trend-stat"><small>有效天數</small><strong>{values.length ? '統計 ' + fmt(values.length,'count') + ' 天' : '—'}</strong></div></div>}
-        {data && values.length === 0 && mode !== 'activity' && <small className="muted">統計 0 天</small>}
+        {data && values.length === 0 && <small className="muted">統計 0 天</small>}
         {!data ? <Notice>請選擇有效日期，範圍上限為 3,660 天。</Notice> : values.length ? <>
           <div className="chart-frame" aria-label="趨勢圖表">
             <ResponsiveContainer width="100%" height="100%"><ComposedChart data={data} margin={{top:12,right:15,bottom:4,left:-14}}>
@@ -200,8 +185,7 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
           <details key={(detailMetric ?? 'main') + range.start + range.end} open={detailMetric && data.length <= 7 ? true : undefined}><summary>查看逐日數值</summary>
             <div className="table-wrap"><table><thead><tr><th>日期</th><th>數值</th>{hasGoal && <th>當日目標</th>}<th>來源與完整性</th></tr></thead><tbody>{(mode === 'body' ? valid : data).map(r => <tr key={r.date}><td>{r.date}</td><td>{reading(r.value)}</td>{hasGoal && <td>{r.goal == null ? '—' : reading(r.goal)}</td>}<td>{[r.detail,r.quality].filter(Boolean).join(' · ') || '—'}</td></tr>)}</tbody></table></div>
           </details>
-        </> : mode === 'activity' ? <Empty icon={<Activity size={23}/>} title="尚無紀錄"/>
-          : <Empty icon={<Activity size={23}/>} title="此期間沒有可繪製的資料">記錄或匯入數據後，這裡會顯示趨勢。</Empty>}
+        </> : <Empty icon={<Activity size={23}/>} title="此期間沒有可繪製的資料">記錄或匯入數據後，這裡會顯示趨勢。</Empty>}
       </section>
   return <div className="analysis-page stack">
     <header className="analysis-heading"><h1>趨勢分析</h1>
@@ -216,14 +200,14 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
           setNutritionSource(e.target.value as typeof nutritionSource);setSource('')
         }}><option value="local">App 飲食紀錄</option><option value="apple">Apple 健康營養</option></select></Field>}
         {mode === 'local' && <label className="check"><input type="checkbox" checked={completed} onChange={e => setCompleted(e.target.checked)}/>只統計已完成日期</label>}
-        {(mode === 'apple' || mode === 'activity') && <Field label="指定健康來源"><select value={source} onChange={e => setSource(e.target.value)}><option value="">採用可用的最佳快照</option>{sources.map(s => <option key={s}>{s}</option>)}</select></Field>}
+        {mode === 'apple' && <Field label="指定健康來源"><select value={source} onChange={e => setSource(e.target.value)}><option value="">採用可用的最佳快照</option>{sources.map(s => <option key={s}>{s}</option>)}</select></Field>}
         <button className="button primary" onClick={() => setFilterOpen(false)}>查看趨勢</button></div></Modal>}
       </section>
       {detailMetric ? <Modal title={display[metric] + '詳細趨勢'} page close={() => setDetailMetric(undefined)}
         action={<button className="button" onClick={() => {setMetric(detailMetric);setDetailMetric(undefined)}}>設為主圖</button>}>
         <div className="stack metric-detail"><header><h1>{display[metric]}趨勢</h1>{dateLabel}</header><div className="trend-controls">{dates}</div>{analysis}</div>
       </Modal> : analysis}
-      <section className="stack trend-metrics"><h2>{mode === 'body' ? '其他身體指標' : mode === 'activity' ? '其他活動指標' : '其他營養指標'}</h2>
+      <section className="stack trend-metrics"><h2>{mode === 'body' ? '其他身體指標' : '其他營養指標'}</h2>
         {mode === 'body' ? bodyGroups.map(group => {
           const items = group.keys.filter(key => available.includes(key))
           return items.length > 0 && <section className="stack trend-body-group" key={group.name}><h3>{group.name}</h3>{metricRows(items)}</section>

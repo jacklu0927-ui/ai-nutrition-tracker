@@ -245,11 +245,6 @@ export const nutritionRow = daily.extend(nutrition.omit({trans_fat:true}).shape)
 export const activityRow = daily.extend(fields([...activityMetricKeys]))
 const dailyActivityCoverage = ['steps','active_energy_kcal','resting_energy_kcal','walking_running_distance_km','flights_climbed'] as const
 
-function activityCompleteness(row:z.infer<typeof activityRow>, cutoff:string) {
-  if (activityMetricKeys.every(key => row[key] == null)) return 'no_data'
-  if (row.date >= cutoff || dailyActivityCoverage.some(key => row[key] == null)) return 'partial'
-  return row.completeness
-}
 
 export const bodyInput = z.object({
   date: validDate, time: validTime.nullish(), source: label.default('Apple 健康'), sample_id: nid.nullish(),
@@ -315,6 +310,17 @@ const unsupportedHealthFields = new Map<string,string>(
     .flatMap(([fields,aliases]) => fields.flatMap(field =>
       [...healthFieldKeys(field,aliases)].map(alias => [alias,field] as const))),
 )
+const supportedHealthMetrics = new Set<string>([...appleKeys,...bodyKeys])
+export function supportedHealthSample(metric:string) {
+  const canonical = unsupportedHealthFields.get(healthKey(metric)) ?? metric
+  return supportedHealthMetrics.has(canonical) || canonical === 'saturated_fat_g'
+}
+const isLegacyActivityField = (metric:string) => {
+  const canonical = unsupportedHealthFields.get(healthKey(metric))
+  return activityMetricKeys.some(key => key === canonical) ||
+    /^(exercise(minutes|time)?|workouts?|workoutduration|physicalactivity|運動(時間|紀錄)?)$/.test(healthKey(metric))
+}
+
 // Unsupported items describe shortcut fields, so keep the wire unit suffix.
 unsupportedHealthFields.set(healthKey('saturated_fat_g'),'saturated_fat_g')
 
@@ -341,17 +347,22 @@ function healthObject(input: unknown, fields: readonly string[], aliases: Record
 }
 export function previewHealthImport(raw: string) {
   const details: string[] = []
-  const input = healthObject(readJson(raw), Object.keys(healthSchema.shape),{},details) as Record<string, unknown> | null
+  const original = readJson(raw)
+  const activityKey = healthFieldKeys('activity_daily',{})
+  const legacy = original && typeof original === 'object' && !Array.isArray(original)
+    ? Object.entries(original).filter(([key]) => activityKey.has(healthKey(key))) : []
+  const removed = legacy.find(([key]) => key === 'activity_daily')?.[1] ?? legacy[0]?.[1]
+  const input = healthObject(original, Object.keys(healthSchema.shape).filter(key => key !== 'activity_daily'),{},details) as Record<string, unknown> | null
   if (!input || typeof input !== 'object' || Array.isArray(input)) return {batch:healthSchema.parse(input), skipped:[],skippedRows:0,corrections:details}
   const type = input.type === 'applehealthimport' ? correctedHealthName(input.type,'apple_health_import',details) : input.type
-  const unsupported = Array.isArray(input.unsupported) ? input.unsupported.map(item =>
+  const unsupported = Array.isArray(input.unsupported) ? input.unsupported.filter(item => typeof item !== 'string' || !isLegacyActivityField(item)).map(item =>
     typeof item === 'string' ? correctedHealthName(item,unsupportedHealthFields.get(healthKey(item)) ?? item,details) : item,
   ) : input.unsupported
   const range = rangeSchema.parse(healthObject(input.range,['start','end'],{start:['startDate'],end:['endDate']}))
   const skipped: string[] = []
-  let skippedRows = 0
+  let skippedRows = Array.isArray(removed) ? removed.length : 0
   const corrections = details
-  const schemas = {nutrition_daily:nutritionRow, activity_daily:activityRow, body_measurements:bodyInput, samples:sampleSchema}
+  const schemas = {nutrition_daily:nutritionRow, body_measurements:bodyInput, samples:sampleSchema}
   const result: Record<string, unknown> = {...input,range,type,unsupported}
   for (const key of Object.keys(schemas) as (keyof typeof schemas)[]) {
     const rows = input[key]
@@ -361,6 +372,7 @@ export function previewHealthImport(raw: string) {
     const limit = key === 'samples' ? 20000 : key === 'body_measurements' ? 10000 : 4000
     if (rows.length > limit) throw Error(key + ' 超過筆數限制')
     const accepted = rows.flatMap((row,index) => {
+      if (key === 'samples' && row && typeof row === 'object' && typeof row.metric === 'string' && !supportedHealthSample(row.metric)) return []
       let candidate: unknown
       try {
         candidate = healthObject(row,Object.keys(schema.shape),key === 'nutrition_daily' ? healthNutrientAliases : healthMeasurementAliases,corrections)
@@ -370,12 +382,11 @@ export function previewHealthImport(raw: string) {
       }
       const candidateDate = candidate && typeof candidate === 'object' && 'date' in candidate ? candidate.date : undefined
       if (!validDate.safeParse(candidateDate).success) {
-        skipped.push(key + ' 第 ' + (index + 1) + ' 筆：缺少有效的紀錄日期（YYYY-MM-DD），不採用匯出日期。' +
-          (key === 'activity_daily' && candidate && typeof candidate === 'object' && 'resting_energy_kcal' in candidate && candidate.resting_energy_kcal != null ? '日期不明的靜態能量已略過。' : ''))
+        skipped.push(key + ' 第 ' + (index + 1) + ' 筆：缺少有效的紀錄日期（YYYY-MM-DD），不採用匯出日期。')
         return []
       }
       if (candidate && typeof candidate === 'object' && !Array.isArray(candidate) && key !== 'samples') {
-        const fields = key === 'nutrition_daily' ? keys : key === 'activity_daily' ? activityMetricKeys : bodyKeys
+        const fields = key === 'nutrition_daily' ? keys : bodyKeys
         const data = candidate as Record<string,unknown>
         const invalid = fields.filter(field => Object.hasOwn(data,field) && !value.safeParse(data[field]).success)
         if (invalid.length) {
@@ -392,9 +403,8 @@ export function previewHealthImport(raw: string) {
     // Daily records for the same date and source must agree on overlapping metrics.
     const readings = new Map<string, {value:number; rows:Set<number>; conflict:boolean}>()
     const conflicting = new Set<number>()
-    if (key === 'activity_daily' || key === 'nutrition_daily') {
-      const metrics = key === 'activity_daily' ? activityMetricKeys : appleKeys
-      for (const {data,index} of accepted) for (const metric of metrics) {
+    if (key === 'nutrition_daily') {
+      for (const {data,index} of accepted) for (const metric of appleKeys) {
         const reading = (data as Record<string,unknown>)[metric]
         if (typeof reading !== 'number') continue
         const identity = JSON.stringify([data.date,data.source,metric])
@@ -413,15 +423,6 @@ export function previewHealthImport(raw: string) {
     skippedRows += rows.length - (result[key] as unknown[]).length
   }
   const batch = healthSchema.parse(result)
-  const exportedDate = localParts(new Date(batch.exported_at)).date
-  const currentDate = today()
-  const cutoff = exportedDate < currentDate ? exportedDate : currentDate
-  batch.activity_daily = batch.activity_daily.flatMap(row => {
-    const completeness = activityCompleteness(row,cutoff)
-    if (completeness !== 'no_data') return [{...row,completeness}]
-    skippedRows++
-    return []
-  })
   return {batch,skipped,skippedRows,corrections:[...new Set(corrections)]}
 }
 export const parseHealth = (raw: string) => {
@@ -430,17 +431,6 @@ export const parseHealth = (raw: string) => {
   return result.batch
 }
 
-export function filterRestingEnergy(batch: HealthImport, include: boolean): HealthImport {
-  if (include) return batch
-  const aliases = ['resting_energy_kcal', ...(healthAliases.resting_energy_kcal ?? [])].map(healthKey)
-  return {
-    ...batch,
-    activity_daily: batch.activity_daily
-      .filter(row => row.resting_energy_kcal == null || activityMetricKeys.some(key => key !== 'resting_energy_kcal' && row[key] != null))
-      .map(row => ({...row,resting_energy_kcal:null})),
-    samples: batch.samples.filter(row => !aliases.includes(healthKey(row.metric))),
-  }
-}
 export const labSchema = z.object({ id: nid, date: validDate, item: label, result: text.min(1), unit: text, reference: text, notes: text, photoId: nid.nullable() })
 export type Lab = z.infer<typeof labSchema>
 export const templateSchema = nutrition.extend({

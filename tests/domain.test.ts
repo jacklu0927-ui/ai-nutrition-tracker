@@ -85,8 +85,7 @@ describe('台灣日期和營養格式', () => {
   it('Apple 健康交換格式驗證日期範圍和數值', () => {
     const header = {schema_version:1,type:'apple_health_import',timezone:'Asia/Taipei',
       exported_at:'2026-12-15T09:00:00+08:00',range:{start:'2026-12-14',end:'2026-12-15'}}
-    expect(parseHealth(JSON.stringify({...header,activity_daily:[{date:'2026-12-14',steps:0}]})).activity_daily[0]).toMatchObject({steps:0,resting_energy_kcal:null})
-    expect(() => parseHealth(JSON.stringify({...header,activity_daily:[{date:'2026-12-13',steps:10}]}))).toThrow()
+    expect(() => parseHealth(JSON.stringify({...header,nutrition_daily:[{date:'2026-12-13',calories:10}]}))).toThrow()
     expect(() => parseHealth(JSON.stringify({...header,body_measurements:[{date:'2026-12-14',weight_kg:-10}]}))).toThrow()
   })
   it('CSV 使用 BOM，處理引號和公式前綴', () => {
@@ -95,8 +94,8 @@ describe('台灣日期和營養格式', () => {
   })
 })
 
-it('accepts shortcut aliases and valid rows independently, with resting energy opt in', async () => {
-  const {previewHealthImport,filterRestingEnergy} = await import('../src/domain')
+it('accepts shortcut aliases and valid rows independently, while ignoring legacy activity rows and samples', async () => {
+  const {previewHealthImport} = await import('../src/domain')
   const date = '2026-12-14'
   const result = previewHealthImport(JSON.stringify({
     schemaVersion:1,type:'apple_health_import',timezone:'Asia/Taipei',exportedAt:date + 'T22:00:00+08:00',
@@ -106,12 +105,12 @@ it('accepts shortcut aliases and valid rows independently, with resting energy o
     activityDaily:[{date,stepCount:0,'activeEnergy (kcal)':40,'restingEnergy (kcal)':100},{date,steps:'invalid'}],
     samples:[{date,metric:'restingEnergy',source:'fixture',unit:'kcal',value:100}],
   }))
-  expect(result.skipped).toHaveLength(1)
+  expect(result.skipped).toEqual([])
+  expect(result.skippedRows).toBe(3)
   expect(result.batch.nutrition_daily[0]).toMatchObject({calories:0,fiber:null})
   expect(result.batch.body_measurements[0]).toMatchObject({weight_kg:68,body_fat_percent:23,bmi:22,height_cm:null})
-  expect(filterRestingEnergy(result.batch,false).activity_daily[0]).toMatchObject({steps:0,active_energy_kcal:40,resting_energy_kcal:null})
-  expect(filterRestingEnergy(result.batch,false).samples).toHaveLength(0)
-  expect(filterRestingEnergy(result.batch,true)).toEqual(result.batch)
+  expect(result.batch.activity_daily).toEqual([])
+  expect(result.batch.samples).toEqual([])
   expect(previewHealthImport(JSON.stringify({...result.batch,activity_daily:null})).batch.body_measurements).toHaveLength(1)
 })
 
@@ -129,7 +128,6 @@ it('phase two preserves legacy trans fat null and detects conflicting Health ali
   }
   const {batch} = previewHealthImport(JSON.stringify(wire))
   expect(batch.nutrition_daily[0].saturated_fat).toBe(3)
-  expect(batch.activity_daily[0]).toMatchObject({active_energy_kcal:42,resting_energy_kcal:123})
   expect(batch.body_measurements[0].waist_hip_ratio).toBe(0.8)
   expect(batch.unsupported).toEqual(['fat_mass_kg','waist_hip_ratio'])
   const conflict = previewHealthImport(JSON.stringify({...wire,nutritiondaily:[{date:day,protein:2,proteing:1}]}))
@@ -160,10 +158,8 @@ it('normalizes known underscore omissions in shortcut rows and unsupported metri
   expect(skipped).toEqual([])
   expect(batch).toMatchObject({...header,type:'apple_health_import'})
   expect(batch.nutrition_daily[0]).toMatchObject({date,source,saturated_fat:0})
-  expect(batch.activity_daily[0]).toMatchObject({date,source,walking_running_distance_km:3.25})
-  expect(batch.activity_daily[0]).not.toHaveProperty('unknownmetric')
   expect(batch.body_measurements[0]).toMatchObject({date,source,...Object.fromEntries(bodyAliases.map(([,canonical,value]) => [canonical,value]))})
-  expect(batch.unsupported).toEqual(['saturated_fat_g','walking_running_distance_km',...bodyAliases.map(([,canonical]) => canonical),'unknownmetric'])
+  expect(batch.unsupported).toEqual(['saturated_fat_g',...bodyAliases.map(([,canonical]) => canonical),'unknownmetric'])
   expect(corrections).toContain('applehealthimport → apple_health_import')
 
   const conflicts = previewHealthImport(JSON.stringify({
@@ -172,7 +168,7 @@ it('normalizes known underscore omissions in shortcut rows and unsupported metri
     activity_daily:[{date,source,walkingrunningdistance_km:0,walking_running_distance_km:null}],
     body_measurements:[{date,source,waisthipratio:0.7,waist_hip_ratio:0.8},{date,source,hipcm:90}],
   }))
-  expect(conflicts.skipped).toHaveLength(3)
+  expect(conflicts.skipped).toHaveLength(2)
   expect(conflicts.skipped.every(message => message.includes('欄位衝突'))).toBe(true)
   expect(conflicts.batch.nutrition_daily).toEqual([])
   expect(conflicts.batch.activity_daily).toEqual([])
@@ -180,46 +176,18 @@ it('normalizes known underscore omissions in shortcut rows and unsupported metri
   expect(() => previewHealthImport(JSON.stringify({...wire,type:'applehealthimports'}))).toThrow()
 })
 
-it('validates distance and flight counts without guessing values or dropping flights when resting energy is excluded', async () => {
-  const {previewHealthImport,filterRestingEnergy} = await import('../src/domain')
+it('ignores conflicting and malformed legacy activity sections without blocking nutrition or body measurements', async () => {
+  const {previewHealthImport} = await import('../src/domain')
   const date = '2026-12-16'
-  const raw = JSON.stringify({
+  const {batch,skipped} = previewHealthImport(JSON.stringify({
     schema_version:1,type:'apple_health_import',timezone:'Asia/Taipei',exported_at:date + 'T20:00:00+08:00',
-    range:{start:date,end:date},
-    activity_daily:[
-      {date,source:'步數來源',steps:6200,walking_running_distance_km:-1,flights_climbed:'overflow'},
-      {date,source:'樓梯來源',resting_kcal:1530,flights_climbed:0},
-    ],
-  }).replace('"overflow"','1e400')
-  const {batch,skipped} = previewHealthImport(raw)
-  expect(skipped).toEqual([expect.stringContaining('walking_running_distance_km、flights_climbed')])
-  expect(batch.activity_daily[0]).toMatchObject({steps:6200,walking_running_distance_km:null,flights_climbed:null})
-  expect(filterRestingEnergy(batch,false).activity_daily[1]).toMatchObject({source:'樓梯來源',resting_energy_kcal:null,flights_climbed:0})
-})
-
-it('classifies activity completeness by Taipei export day, metric coverage, and explicit source status', async () => {
-  const {previewHealthImport,filterRestingEnergy} = await import('../src/domain')
-  const date = '2026-11-30'
-  const all = {date,steps:0,active_kcal:0,resting_kcal:0,walkingrunningdistance_km:0,flights_climbed:0}
-  const preview = (exported_at:string) => previewHealthImport(JSON.stringify({
-    schema_version:1,type:'apple_health_import',timezone:'Asia/Taipei',exported_at,range:{start:date,end:date},
-    activity_daily:[
-      {...all,source:'有完整依據',completeness:'complete'},
-      {...all,source:'來源未確認'},
-      {...all,source:'已知部分時段',completeness:'partial'},
-      {...all,source:'缺少爬樓梯段數',flights_climbed:null,completeness:'complete'},
-      {date,source:'無資料',steps:null,completeness:'complete'},
-    ],
-    nutrition_daily:[{date,calories:120,completeness:'complete'}],
+    range:{start:date,end:date},activity_daily:[{steps:-1}], activityDaily:'invalid',
+    nutrition_daily:[{date,calories:0}], body_measurements:[{date,weight_kg:65}],
   }))
-  const beforeMidnight = preview('2026-11-30T15:59:59Z')
-  expect(beforeMidnight.skipped).toEqual([])
-  expect(beforeMidnight.batch.activity_daily.map(row => row.completeness)).toEqual(['partial','partial','partial','partial'])
-  const afterMidnight = preview('2026-11-30T16:00:00Z')
-  expect(afterMidnight.batch.activity_daily.map(row => row.completeness)).toEqual(['complete','unknown','partial','partial'])
-  expect(afterMidnight.batch.activity_daily[0]).toMatchObject({date,steps:0,walking_running_distance_km:0,flights_climbed:0})
-  expect(filterRestingEnergy(afterMidnight.batch,false).activity_daily[0]).toMatchObject({completeness:'complete',resting_energy_kcal:null})
-  expect(beforeMidnight.batch.nutrition_daily[0].completeness).toBe('complete')
+  expect(skipped).toEqual([])
+  expect(batch.activity_daily).toEqual([])
+  expect(batch.nutrition_daily[0].calories).toBe(0)
+  expect(batch.body_measurements[0].weight_kg).toBe(65)
 })
 
 it('selects the newest positive measurement independently and preserves legacy manual settings', async () => {

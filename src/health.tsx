@@ -2,8 +2,8 @@ import { useMemo,useState, type CSSProperties } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { ArrowDownToLine, ChevronRight, ExternalLink, Plus, Scale } from 'lucide-react'
 import {
-  activityKeys, activityLabels, activityMetricKeys, bodyKeys, bodyLabels, bodySchema, errorText, fmt, fmtAmount, id, appleKeys,
-  names, previewHealthImport, filterRestingEnergy, shift, shortcut, today, now, isBackfilledMeasurement, total, displayUnit, type Body, type Food, type Settings,
+  bodyKeys, bodyLabels, bodySchema, errorText, fmt, fmtAmount, id, appleKeys,
+  names, previewHealthImport, shift, shortcut, today, now, isBackfilledMeasurement, total, displayUnit, type Body, type Food, type Settings,
 } from './domain'
 import { db, importHealth, selectDaily } from './db'
 import { DateSwitch, Empty, Field, JsonInput, LocalDateField, Modal, Notice, NumberField, Warning, useConfirmation, useSubmit, type Notify } from './ui'
@@ -23,7 +23,6 @@ const bodyName = (key:BodyKey) => bodyLabels[key].split('（')[0]
 const bodyUnit = (key:BodyKey) => bodyLabels[key].match(/（([^）]+)）$/)?.[1] ?? ''
 const bodyTones = ['var(--nutrient-protein)','var(--nutrient-sugar)','var(--nutrient-fat)','var(--nutrient-fiber)']
 const importTones = ['var(--nutrient-protein)','var(--nutrient-carbs)','var(--nutrient-fiber)','var(--nutrient-calories)','var(--nutrient-fat)','var(--nutrient-sodium)']
-const activeMetrics = ['steps','active_energy_kcal','resting_energy_kcal'] as const
 const displayDateTime = (at:string) => new Date(at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})
 const shortImportTime = new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
 const historyHighlights = ['weight_kg','bmi','body_fat_percent','muscle_mass_kg','skeletal_muscle_kg','bmr_kcal'] as const
@@ -96,7 +95,6 @@ function missingDailyDates({start,end}:HealthPreview['batch']['range'], dates:st
 function HealthImportDetails({parsed,possible,json}: {parsed:HealthPreview; possible?:boolean; json?:HealthPreview['batch']}) {
   const [open,setOpen] = useState(false)
   const {batch,skipped,corrections} = parsed
-  const activityNames = {...activityLabels,flights_climbed:'爬樓梯段數'}
   return <details className="health-import-review" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>匯入詳細資訊</summary>
     {open && <div className="stack">
@@ -105,20 +103,18 @@ function HealthImportDetails({parsed,possible,json}: {parsed:HealthPreview; poss
       {batch.unsupported.length > 0 && <p>未支援或未取得：{batch.unsupported.join('、')}</p>}
       {([
         ['每日營養',batch.nutrition_daily.filter(row => appleKeys.some(key => row[key] != null)).map(row => row.date)],
-        ['每日活動',batch.activity_daily.map(row => row.date)],
       ] as const).map(([label,dates]) => {
         const gaps = missingDailyDates(batch.range,dates)
         return gaps.length > 0 && <p key={label}>沒有{label}資料：{gaps.join('、')}</p>
       })}
       <ul>{[
         ...batch.nutrition_daily.map(row => ({row,label:'每日營養',missing:appleKeys.filter(key => row[key] == null).map(key => names[key]),status:completenessLabel[row.completeness]})),
-        ...batch.activity_daily.map(row => ({row,label:'每日活動',missing:activityMetricKeys.filter(key => row[key] == null).map(key => activityNames[key]),status:completenessLabel[row.completeness]})),
         ...batch.body_measurements.map(row => ({row,label:'身體測量',missing:bodyKeys.filter(key => row[key] == null).map(bodyName),status:undefined})),
       ].map(({row,label,missing,status},index) => <li key={index}>
         {row.date} · {label} · {row.source}{status && ' · ' + status}{missing.length > 0 && <div>缺少：{missing.join('、')}</div>}
       </li>)}</ul>
       {corrections.length > 0 && <details><summary>已辨識的欄位別名</summary><p>{corrections.join('、')}</p></details>}
-      {json && <details><summary>查看驗證後的 JSON</summary><pre className="code preview-text">{JSON.stringify(json,null,2)}</pre></details>}
+      {json && <details><summary>查看驗證後的 JSON</summary><pre className="code preview-text">{JSON.stringify({ ...json, activity_daily:undefined },null,2)}</pre></details>}
     </div>}
   </details>
 }
@@ -126,19 +122,17 @@ function HealthImportDetails({parsed,possible,json}: {parsed:HealthPreview; poss
 function HealthJSON({close,onResult}: {close:()=>void,onResult:(value:HealthImportResult)=>void}) {
   const [raw,setRaw] = useState('')
   const [parsed,setParsed] = useState<HealthPreview>()
-  const [includeResting,setIncludeResting] = useState(false)
-  const {confirm,confirmation} = useConfirmation()
-  const preview = parsed && filterRestingEnergy(parsed.batch,includeResting)
+  const preview = parsed?.batch
   const possible = useLiveQuery(async () => {
     if (!parsed) return false
     const {start,end} = parsed.batch.range
-    const prior = await Promise.all([db.healthNutritionDaily,db.healthActivityDaily,db.bodyMeasurements].map(table => table.where('date').between(start,end,true,true).toArray()))
-    const incoming = [parsed.batch.nutrition_daily,parsed.batch.activity_daily,parsed.batch.body_measurements]
+    const prior = await Promise.all([db.healthNutritionDaily,db.bodyMeasurements].map(table => table.where('date').between(start,end,true,true).toArray()))
+    const incoming = [parsed.batch.nutrition_daily,parsed.batch.body_measurements]
     return prior.some((rows,index) => rows.some(row => incoming[index].some(next => next.date === row.date && next.source === row.source)))
   },[parsed])
   const nutrition = preview?.nutrition_daily.filter(row => appleKeys.some(key => row[key] != null)) ?? []
   const bodies = preview?.body_measurements.filter(row => bodyKeys.some(key => row[key] != null)) ?? []
-  const count = preview ? nutrition.length + preview.activity_daily.length + bodies.length + preview.samples.length : 0
+  const count = preview ? nutrition.length + bodies.length + preview.samples.length : 0
   const [problem,setProblem] = useState('')
   const submit = useSubmit(async () => {
     if (!preview || !parsed) return
@@ -146,7 +140,7 @@ function HealthJSON({close,onResult}: {close:()=>void,onResult:(value:HealthImpo
       throw Error('健康資料匯入失敗，未儲存任何紀錄。' + errorText(error))
     })
     const omitted = parsed.batch.activity_daily.length - preview.activity_daily.length + parsed.batch.samples.length - preview.samples.length
-    const skipped = result.skipped + parsed.skippedRows + omitted
+    const skipped = result.skipped + parsed.skippedRows
     const title = result.duplicate ? '資料已匯入，無須重複更新'
       : result.added || result.updated ? '健康資料匯入完成' : '沒有新增或更新的健康資料'
     onResult({title,summary:`新增 ${fmt(result.added,'count')} 筆 · 更新 ${fmt(result.updated,'count')} 筆 · 略過 ${fmt(skipped,'count')} 筆`,parsed})
@@ -158,21 +152,14 @@ function HealthJSON({close,onResult}: {close:()=>void,onResult:(value:HealthImpo
       <ol className="import-steps" aria-label="匯入進度">{['匯入資料','確認內容','完成儲存'].map((label,index) =>
         <li key={label} aria-current={phase === index ? 'step' : undefined}>{label}</li>)}</ol>
       {!preview ? <section className="panel stack"><p>使用健康查詢捷徑輸出的 JSON。</p><JsonInput value={raw} change={v => {setRaw(v);setProblem('')}} error={setProblem} run={() => {
-        try {setParsed(previewHealthImport(raw));setIncludeResting(false);setProblem('')} catch (e) {setProblem(errorText(e))}
+        try {setParsed(previewHealthImport(raw));setProblem('')} catch (e) {setProblem(errorText(e))}
       }}/></section> : <>
         <section className="panel stack health-preview-title"><div><h2>匯入預覽</h2><p>查詢期間 {preview.range.start} 至 {preview.range.end}</p></div>
         <dl className="health-preview-counts health-import-counts">{([
           ['每日營養',new Set(nutrition.map(row => row.date)).size,'天'],
-          ['每日活動',new Set(preview.activity_daily.map(row => row.date)).size,'天'],
           ['身體測量',bodies.length,'筆'],
         ] as const).map(([label,value,unit],index) => <div key={label} style={{'--metric-tone':importTones[index]} as CSSProperties}><dt>{label}</dt><dd>{fmt(value,'count')} {unit}</dd></div>)}</dl>
         {preview.samples.length > 0 && <small>原始樣本 {fmt(preview.samples.length,'count')} 筆</small>}
-        </section>
-        <section className="panel stack"><h2>匯入設定</h2>
-          <label className="check"><input type="checkbox" checked={includeResting} onChange={async e => {
-            if (!e.target.checked) {setIncludeResting(false);return}
-            if (await confirm({title:'確認匯入靜態能量',message:'請確認捷徑輸出的靜態能量日期。日期不明的資料仍會略過。',accept:'啟用匯入'})) setIncludeResting(true)
-          }}/>匯入靜態能量</label>
         </section>
         {parsed && <section className="panel stack">
           {parsed.skippedRows > 0 ? <p className="muted">將略過 {fmt(parsed.skippedRows,'count')} 筆紀錄</p>
@@ -184,7 +171,7 @@ function HealthJSON({close,onResult}: {close:()=>void,onResult:(value:HealthImpo
       </>}
       <Warning message={problem || submit.error}/>
     </div>
-  </Modal>{confirmation}</>
+  </Modal></>
 }
 export function Health({settings,notify,foods}: {settings:Settings,notify:Notify,foods:Food[]}) {
   const [tab,setTab] = useState(/\/(apple|import|update)$/.test(location.hash) ? 'Apple 健康' : '身體數據')
@@ -200,13 +187,11 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
   const bodies = comparisons.rows
   const data = useLiveQuery(async () => ({
     nutrition: await db.healthNutritionDaily.where('date').equals(date).toArray(),
-    activity: await db.healthActivityDaily.where('date').between(shift(date,-6),date,true,true).toArray(),
     imports: await db.healthImportHistory.orderBy('at').reverse().limit(10).toArray(),
   }),[date])
   const n = selectDaily(data?.nutrition ?? [],appleKeys,date,source)
-  const a = selectDaily(data?.activity ?? [],activityKeys,date,source)
   const local = total(foods.filter(f => f.date === date))
-  const sources = [...new Set([...(data?.nutrition ?? []),...(data?.activity ?? []).filter(row => row.date === date)].map(row => row.source))]
+  const sources = [...new Set((data?.nutrition ?? []).map(row => row.source))]
   const last = data?.imports[0]
   const close = () => setModal(undefined)
   const addBody = () => setModal({kind:'body'})
@@ -220,10 +205,6 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
     }
     return [...byDate.values()].reverse()
   }
-  const steps = Array.from({length:7},(_,index) => shift(date,index-6)).flatMap(day => {
-    const value = selectDaily(data?.activity ?? [],['steps'],day,source).steps?.steps
-    return value == null ? [] : [{date:day,value}]
-  })
   const historyRows = history === 'all' || history == null ? bodies : bodies.filter(row => row[history] != null)
   const monthly = new Map<string,Body[]>()
   for (const row of historyRows) {
@@ -258,7 +239,7 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
           <details><summary>匯入詳細資訊</summary>
             {data?.imports.map(batch => <div className="inner-panel stack" key={batch.id}><strong>{batch.range.start} 至 {batch.range.end}</strong><small>匯出時間 {batch.exportedAt} · {batch.timezone ?? 'Asia/Taipei'}</small><small>{batch.sources.join('、') || '未提供來源'} · {fmt(batch.count,'count')} 筆 · {new Date(batch.at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})}</small>
               {batch.approximate && <small className="muted">含近似資料</small>}
-              {!!batch.unsupported.length && <p>不支援或無法取得　{batch.unsupported.join('、')}</p>}</div>)}
+              </div>)}
           </details>
         </section>}
         <section className="panel stack"><div className="between wrap"><h2>每日營養比較</h2><DateSwitch date={date} change={changeDate}/></div>
@@ -269,9 +250,6 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
             const amount = (v:number|null) => fmtAmount(v,k,displayUnit(k))
             return <tr key={k}><th>{names[k]}</th><td>{amount(app)}</td><td>{amount(apple)}{row && <small>{row.source} · {row.completeness === 'complete' ? '完整' : row.completeness === 'partial' ? '部分' : '完整性未知'}</small>}</td><td>{app != null && apple != null ? amount(apple-app) : '—'}</td></tr>
           })}</tbody></table></div>
-        </section>
-        <section className="panel stack"><h2>當日活動</h2>
-          <div className="detail-grid">{activityKeys.map(k => <div key={k}><small>{activityLabels[k]}</small><strong>{fmt(a[k]?.[k],k)}</strong>{a[k] && <small>{a[k]?.source} · {a[k]?.method === 'daily_total' ? '捷徑日總量' : a[k]?.method === 'selected_source' ? '指定來源' : '估算'} · {a[k]?.completeness === 'complete' ? '完整' : a[k]?.completeness === 'partial' ? '部分' : '完整性未知'}</small>}</div>)}</div>
         </section>
       </>}
       {tab === '身體數據' && <>
@@ -303,14 +281,6 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
               return <button key={key} className="quick-link" onClick={() => setHistory(key)}><span>{bodyName(key)}</span><small>{fmtAmount(row?.[key],key,bodyUnit(key))}<BodyChange metric={key} delta={reading?.delta}/></small><ChevronRight size={16}/></button>
             })}
           </div></details>
-        </section>
-        <section className="panel stack health-activity">
-          <div className="between wrap"><h2>日常活動</h2><DateSwitch date={date} change={changeDate}/></div>
-          <div className="health-steps between"><div><small>步數 · {date}</small><strong>{fmt(a.steps?.steps,'steps')} {a.steps?.steps != null && <em>步</em>}</strong>
-            {a.steps && <small>{a.steps.source}{steps.length > 1 && ' · 近 7 天'}</small>}</div><HealthSparkline points={steps}/></div>
-          <div className="health-metric-grid">{activeMetrics.slice(1).map((key,index) => <div className="body-metric" key={key} style={{'--metric-tone':bodyTones[index+1]} as CSSProperties}>
-            <small>{activityLabels[key].split('（')[0]}</small><strong>{fmt(a[key]?.[key],key)} {a[key]?.[key] != null && <em>大卡</em>}</strong>
-            {a[key] && <small>{a[key].source}</small>}</div>)}</div>
         </section>
         <section className="panel health-record-links"><h2>測量與資料管理</h2>
           <button className="quick-link" onClick={() => setHistory('all')}>身體測量歷史 <ChevronRight size={16}/></button>
