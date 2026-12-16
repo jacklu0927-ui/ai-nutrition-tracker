@@ -10,6 +10,7 @@ import { Dashboard, History } from './overview'
 import { NutritionDetail } from './nutrition-view'
 import { Modal } from './ui'
 import './styles.css'
+import './food-ui.css'
 
 const Trends = lazy(async () => ({default:(await import('./trends')).Trends}))
 const Health = lazy(async () => ({default:(await import('./health')).Health}))
@@ -157,7 +158,7 @@ function App() {
       {page === 'home' && (nutritionPage ?
         <NutritionDetail {...{date,calendarToday,settings}} foods={foods.filter(food => food.date === date)} settingsLink={() => navigate('settings/goals')} back={backFromNutrition}/> :
         <Dashboard {...{date,calendarToday,settings,foods,add,ingest,library,open,navigate,openNutrition}} change={setDate}/>)}
-      {page === 'history' && <History {...{date,calendarToday,foods,settings,open,add,ingest}} change={setDate}/>}
+      {page === 'history' && <History {...{date,calendarToday,foods,settings,open,add,ingest,library}} change={setDate}/>}
       <Suspense fallback={<p role="status" className="loading-panel">載入頁面中</p>}>
         {page === 'trends' && <Trends {...{foods,settings,calendarToday}}/>}
         {page === 'health' && <Health key={route} {...{foods,settings}} notify={setMessage}/>}
@@ -166,7 +167,7 @@ function App() {
       </div>
     </main>
     <nav className="mobile-nav" aria-label="底部導覽">{nav}</nav>
-    {overlay?.kind === 'editor' && <FoodEditor key={overlay.food.id} initial={overlay.food} persisted={overlay.persisted} settings={settings} close={close} notify={setMessage}/>}
+    {overlay?.kind === 'editor' && <FoodEditor key={overlay.food.id} initial={overlay.food} persisted={overlay.persisted} settings={settings} close={close} notify={setMessage} ingest={ingest}/>}
     {overlay?.kind === 'details' && <FoodDetails food={overlay.food} settings={settings} close={close} notify={setMessage}
       edit={() => setOverlay({kind:'editor',food:overlay.food,persisted:true})}
       copy={() => setOverlay({kind:'editor',food:duplicateFood(overlay.food)})}

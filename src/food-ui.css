@@ -1,0 +1,114 @@
+.food-history {max-width:780px;margin-inline:auto}
+.food-history > .overview-heading {margin-bottom:0}
+.history-summary {display:block;min-height:0;padding:var(--space-4)}
+.history-summary .pill {color:var(--text);background:color-mix(in srgb,var(--panel) 55%,transparent)}
+.history-energy {display:flex;align-items:baseline;gap:var(--space-2);margin-block:var(--space-2);overflow-wrap:anywhere}
+.history-energy strong {min-width:0;font-size:clamp(1.8rem,9vw,2.75rem);line-height:1.1;font-variant-numeric:tabular-nums}
+.history-energy small {font-size:.86rem}
+.history-summary > p {color:var(--tinted-muted)}
+.history-macros,.food-preview-metrics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-2);margin:var(--space-3) 0 0}
+.history-macros > div,.food-preview-metrics > div {border-inline-start:3px solid;padding-inline-start:var(--space-2);min-width:0;overflow-wrap:anywhere}
+.history-macros dt,.food-preview-metrics dt {font-size:.77rem;color:var(--tinted-muted)}
+.history-macros dd,.food-preview-metrics dd {margin:0;font-size:.88rem;font-weight:680;font-variant-numeric:tabular-nums}
+.history-macros dd strong {font-size:1.25rem}
+.history-macros dd small {font-size:.79rem}
+.history-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-2)}
+.history-actions .primary {grid-column:1/-1}
+.history-actions .history-import {display:grid;justify-content:start;text-align:start;gap:0;padding:var(--space-2) var(--space-4);min-height:56px}
+.history-import small {color:var(--forest-muted);font-size:.78rem}
+.history-selector .segments {display:grid;width:100%;grid-template-columns:repeat(4,minmax(0,1fr))}
+.history-selector .segments button {justify-content:center}
+.history-search {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--space-2);align-items:end}
+.history-day > h3 {margin-bottom:var(--space-2);display:flex;justify-content:space-between;align-items:baseline;gap:var(--space-2);flex-wrap:wrap}
+.meal-identity {display:flex;align-items:baseline;gap:var(--space-2);min-width:0}
+.meal-identity small {color:var(--muted);font-size:.78rem;white-space:nowrap}
+.food-thumbnail {width:44px;height:44px;flex:none;object-fit:cover;border-radius:var(--radius-sm)}
+
+.dialog.food-page {inset:0;margin:0;width:100%;height:100dvh;max-width:none;max-height:100dvh;border:0;border-radius:0;background:linear-gradient(var(--page-grain-veil),var(--page-grain-veil)),url("./paper-grain.png"),var(--bg);scroll-padding-block:calc(66px + env(safe-area-inset-top)) var(--space-4);--page-grain-veil:color-mix(in srgb,var(--bg) 80%,transparent)}
+:root[data-palette=dark] .dialog.food-page {--page-grain-veil:color-mix(in srgb,var(--bg) 88%,transparent)}
+.dialog.food-page[open]:not([data-closing]) {animation:page-in var(--transition) ease-out}
+.food-page-bar {position:sticky;inset-block-start:0;z-index:2;padding:env(safe-area-inset-top) max(var(--space-4),env(safe-area-inset-right)) 0 max(var(--space-4),env(safe-area-inset-left));background:var(--panel);border-bottom:1px solid var(--line)}
+.food-page-bar-inner {max-width:720px;min-height:56px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--space-2);margin-inline:auto}
+.food-page-bar-inner > span {text-align:center;font-weight:730}
+.food-page-bar-inner > button:last-child:not(:first-child) {grid-column:3}
+.food-page-content {max-width:752px;margin-inline:auto;padding:var(--space-4) max(var(--space-4),env(safe-area-inset-right)) calc(var(--space-6) + env(safe-area-inset-bottom)) max(var(--space-4),env(safe-area-inset-left))}
+.food-page-heading h1,.food-page-heading p,.import-item-heading h3 {overflow-wrap:anywhere}
+.food-page-heading p {font-size:.87rem;color:var(--muted)}
+.food-page-heading h1 + p,.food-page-heading p + h1 {margin-top:var(--space-1)}
+.food-basic-fields {align-items:end}
+.food-basic-fields .food-portion {gap:var(--space-2)}
+.food-page .food-disclosure > summary {color:var(--accent-strong)}
+.food-page :is(.panel h2,.food-page-heading) {scroll-margin-top:var(--space-2)}
+.food-page .food-full-action {width:100%;align-self:stretch}
+.food-page .panel .nutrient-field {border-radius:var(--radius-sm)}
+.food-page .panel .nutrient-inputs input {max-width:200px;justify-self:end}
+.food-detail-photo {margin:0}
+.food-detail-photo .photo-preview {margin:0 auto;max-height:320px;max-width:100%;object-fit:contain;border-radius:var(--radius-panel)}
+.food-nutrition-summary .energy-hero {min-height:0;padding-block:var(--space-3);border-end-start-radius:0;border-end-end-radius:0}
+.food-nutrition-summary > h2 {font-size:1.05rem;padding-block-start:var(--space-3)}
+.food-nutrition-summary .energy-copy h2 {padding:0}
+.food-nutrition-summary .macro-ratio {padding-block:var(--space-2)}
+.food-advice {background:var(--soft)}
+.food-advice p,.food-notes p {white-space:pre-wrap;overflow-wrap:anywhere;margin-top:var(--space-2)}
+.food-detail-actions {padding-block:var(--space-3)}
+.food-detail-actions .quick-link {min-height:44px;justify-content:space-between;border-bottom:1px solid var(--line)}
+.food-detail-actions .quick-link:last-child {border-bottom:0}
+.food-detail-actions .danger {color:var(--danger)}
+.apple-write[data-pending=true] {border-color:var(--accent);background:var(--soft)}
+.apple-write .food-disclosure,.apple-write details {overflow-wrap:anywhere}
+.confirm-danger {background:var(--rose);border-color:var(--alert);font-weight:750}
+.food-confirmation .button-row {justify-content:flex-end}
+.food-preview-metrics {grid-template-columns:repeat(4,minmax(0,1fr));margin:0}
+.food-preview-metrics > div {border-inline-start-color:var(--nutrient);border-radius:var(--radius-sm);padding:var(--space-2);background:color-mix(in srgb,var(--nutrient) var(--nutrient-tint),var(--nutrient-surface))}
+.food-preview-metrics dd strong {font-size:1.14rem;color:color-mix(in srgb,var(--nutrient) var(--nutrient-ink-mix),var(--text))}
+.import-review {padding:var(--space-3) var(--space-4);border-radius:var(--radius-panel);background:var(--soft)}
+.import-input textarea.code {min-height:98px;max-height:220px}
+.import-item-heading small {color:var(--muted);font-size:.81rem}
+.import-item-heading h3 {font-size:1.1rem}
+.import-item .food-disclosure summary,.import-item > details > summary {padding-block:9px;min-height:44px}
+.import-item > details {border-top:1px solid var(--line)}
+.library-entry {gap:var(--space-2)}
+.library-entry h2 {overflow-wrap:anywhere}
+.library-entry .food-preview-metrics {grid-template-columns:repeat(3,minmax(0,1fr))}
+.library-entry .food-preview-metrics > div:first-child {grid-column:1/-1;display:flex;align-items:baseline;gap:var(--space-2)}
+.library-entry .food-preview-metrics > div:first-child strong {font-size:1.5rem}
+.library-entry-actions {display:grid;grid-template-columns:minmax(100px,1fr) minmax(0,1fr);gap:var(--space-3);align-items:start}
+.library-entry-actions > .button {align-self:start}
+.library-controls .segments {flex:1;justify-content:space-around}
+.food-date-input {display:flex;align-items:center;position:relative;min-height:44px;padding-inline:var(--space-2);border-radius:var(--radius-sm);background:var(--soft);font-size:.96rem;font-weight:550;font-variant-numeric:tabular-nums}
+.food-date-input input {position:absolute;inset:0;opacity:0;min-height:44px;width:100%;cursor:pointer}
+.food-date-input input::-webkit-calendar-picker-indicator {position:absolute;inset:0;width:auto;height:auto;cursor:pointer}
+.food-date-input:focus-within {outline:2px solid var(--accent);outline-offset:1px}
+.food-editor > .panel {gap:var(--space-3)}
+.food-editor > .food-editor-import {align-self:stretch;justify-content:space-between}
+.food-editor .field > :is(input,select,textarea) {border:1px solid transparent;border-radius:var(--radius-sm);background:var(--soft)}
+.food-editor .field > :is(input,select,textarea):focus-visible {outline-offset:0}
+.food-editor .panel .nutrient-field {border-radius:0}
+.food-editor .nutrient-inputs .field > input {background:transparent}
+.food-editor .nutrient-inputs .field > input:focus {background:var(--soft)}
+.food-disclosure summary small {margin-inline-start:var(--space-2);font-weight:500;color:var(--muted)}
+.import-steps {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-2);margin:0;padding:0;list-style:none}
+.import-steps li {padding:var(--space-2) var(--space-1);text-align:center;color:var(--muted);border-bottom:2px solid var(--line);font-size:.84rem}
+.import-steps li[aria-current] {border-color:var(--accent);color:var(--accent-strong);font-weight:730}
+.import-item .import-edit summary {font-weight:750;color:var(--accent-strong)}
+.import-save {position:sticky;z-index:1;bottom:0;background:var(--bg);padding-block:var(--space-2) max(var(--space-2),env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+.calendar-month {padding-inline:var(--space-1);background:var(--soft);border-radius:var(--radius-control);font-variant-numeric:tabular-nums}
+.calendar-legend {display:flex;flex-wrap:wrap;column-gap:var(--space-3);row-gap:var(--space-2);list-style:none;margin:0;padding:0;font-size:.76rem;color:var(--muted)}
+.calendar-legend li {display:inline-flex;align-items:center;gap:5px}
+.calendar-legend li[data-mark]::before {content:"";width:12px;height:12px;border-radius:4px;border:1px solid var(--line)}
+.calendar-legend li[data-mark=recorded]::before {background:var(--mint)}
+.calendar-legend li[data-mark=over]::before {background:var(--rose)}
+.food-calendar button {border-radius:var(--radius-sm);font-variant-numeric:tabular-nums}
+.food-calendar button.other-month:not([aria-current]):not([aria-pressed=true]) {font-weight:430}
+.food-calendar button[aria-current=date] span {text-decoration:underline;text-underline-offset:4px}
+@media(max-width:600px) {
+  .dialog.food-page {inset:var(--viewport-top,0px) 0 auto;height:var(--visible-height,100dvh);max-height:var(--visible-height,100dvh);border-radius:0}
+  .history-selector > .panel {padding-inline:var(--space-3)}
+  .food-basic-fields .food-portion {grid-column:1/-1}
+}
+@media(max-width:390px) {
+  .food-preview-metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(prefers-reduced-motion:reduce) {
+  .dialog.food-page[open]:not([data-closing]) {animation:none}
+}

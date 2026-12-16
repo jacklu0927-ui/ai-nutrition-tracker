@@ -2,11 +2,11 @@ import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { ChevronLeft, ChevronRight, ArrowRight, CalendarDays, Utensils } from 'lucide-react'
 import {
-  activityKeys, isBackfilledMeasurement, daysIn, fmt, longDate, recent, shift,
+  activityKeys, displayUnit, isBackfilledMeasurement, daysIn, fmt, longDate, names, nutrientColor, recent, shift, total,
   sources, states, type Food, type Settings,
 } from './domain'
 import { db, selectDaily, setDailyCompleted } from './db'
-import { DateSwitch, Empty, Field, Modal, Warning, dateLabel, useSubmit } from './ui'
+import { Empty, Field, Modal, Warning, dateLabel, useSubmit } from './ui'
 import { FoodCalendar } from './food-calendar'
 import { FoodList } from './food'
 import { NutritionSummary } from './nutrition-view'
@@ -15,7 +15,7 @@ const healthSyncTime = new Intl.DateTimeFormat('zh-TW',{
   timeZone:'Asia/Taipei',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23',
 })
 
-function Meals({foods, settings, open}: {foods:Food[], settings:Settings, open:(food:Food)=>void}) {
+function Meals({foods, settings, open, rich}: {foods:Food[], settings:Settings, open:(food:Food)=>void, rich?:boolean}) {
   const groups = new Map<string,Food[]>()
   for (const row of foods) {
     const meal = row.meal?.trim() || ''
@@ -33,8 +33,8 @@ function Meals({foods, settings, open}: {foods:Food[], settings:Settings, open:(
       ? '熱量小計 ' + fmt(calories) + ' 大卡'
       : '已知熱量小計 ' + fmt(calories) + ' 大卡（部分未填）'
     return <div key={meal} className="meal-group">
-      <div className="between wrap meal-heading"><h3>{meal || '未指定餐別'}</h3><small className="muted">{subtotal}</small></div>
-      <FoodList foods={rows.sort((a,b) => (a.time ?? '99').localeCompare(b.time ?? '99'))} open={open} showMeal={false}/>
+      <div className="between wrap meal-heading"><div className="meal-identity"><h3>{meal || '未指定餐別'}</h3>{rich && <small>{rows.length} 筆</small>}</div><small className="muted">{subtotal}</small></div>
+      <FoodList foods={rows.sort((a,b) => (a.time ?? '99').localeCompare(b.time ?? '99'))} open={open} showMeal={false} thumbnails={rich}/>
     </div>
   })}</>
 }
@@ -54,12 +54,34 @@ function DailyCompletion({date, add}: {date:string, add:()=>void}) {
   </form>
 }
 
+function FoodDateHeading({title,date,calendarToday,change,foods,settings}: {
+  title:string,date:string,calendarToday:string,change:(date:string)=>void,foods:Food[],settings:Settings,
+}) {
+  const [showCalendar,setShowCalendar] = useState(false)
+  const openCalendar = () => setShowCalendar(true)
+  return <>
+    <header className="overview-heading">
+      <div className="between"><h1>{title}</h1><button className="icon-button" aria-label="開啟日曆" onClick={openCalendar}><CalendarDays size={20}/></button></div>
+      <div className="date-centered overview-date-controls">
+        <button className="icon-button" aria-label="前一天" onClick={() => change(shift(date,-1))}><ChevronLeft size={19}/></button>
+        <button className="button plain overview-date-label" aria-label={'選擇日期：' + date} data-date={date} onClick={openCalendar}>
+          <strong>{date === calendarToday ? '今天，' : date === shift(calendarToday,-1) ? '昨天，' : ''}{date.slice(0,4)} 年 {Number(date.slice(5,7))} 月 {Number(date.slice(8))} 日</strong>
+          <small>{new Intl.DateTimeFormat('zh-TW',{weekday:'long',timeZone:'Asia/Taipei'}).format(new Date(date+'T12:00:00+08:00'))}</small>
+        </button>
+        <button className="icon-button" aria-label="後一天" onClick={() => change(shift(date,1))}><ChevronRight size={19}/></button>
+        <div className="today-slot">{date !== calendarToday && <button className="button compact" onClick={() => change(calendarToday)}>今天</button>}</div>
+      </div>
+    </header>
+    {showCalendar && <Modal title="選擇日期" sheet close={() => setShowCalendar(false)}>
+      <FoodCalendar date={date} today={calendarToday} foods={foods} settings={settings} change={next => {change(next);setShowCalendar(false)}}/>
+    </Modal>}
+  </>
+}
+
 export function Dashboard({date, calendarToday, change, settings, foods, add, ingest, library, open, navigate, openNutrition}: {
   date:string, calendarToday:string, change:(d:string)=>void, settings:Settings, foods:Food[], add:()=>void, ingest:()=>void,
   library:()=>void, open:(food:Food)=>void, navigate:(p:string)=>void, openNutrition:()=>void,
 }) {
-  const [showCalendar,setShowCalendar] = useState(false)
-  const openCalendar = () => setShowCalendar(true)
   const daily = foods.filter(f => f.date === date)
   const health = useLiveQuery(async () => {
     const activity = await db.healthActivityDaily.where('date').equals(date).toArray()
@@ -82,21 +104,7 @@ export function Dashboard({date, calendarToday, change, settings, foods, add, in
     measuredDates.set(key,[...(measuredDates.get(key) ?? []),label])
   }
   return <>
-    <header className="overview-heading">
-      <div className="between"><h1>每日總覽</h1><button className="icon-button" aria-label="開啟日曆" onClick={openCalendar}><CalendarDays size={20}/></button></div>
-      <div className="date-centered overview-date-controls">
-        <button className="icon-button" aria-label="前一天" onClick={() => change(shift(date,-1))}><ChevronLeft size={19}/></button>
-        <button className="button plain overview-date-label" aria-label={'選擇日期：' + date} data-date={date} onClick={openCalendar}>
-          <strong>{date === calendarToday ? '今天，' : date === shift(calendarToday,-1) ? '昨天，' : ''}{date.slice(0,4)} 年 {Number(date.slice(5,7))} 月 {Number(date.slice(8))} 日</strong>
-          <small>{new Intl.DateTimeFormat('zh-TW',{weekday:'long',timeZone:'Asia/Taipei'}).format(new Date(date+'T12:00:00+08:00'))}</small>
-        </button>
-        <button className="icon-button" aria-label="後一天" onClick={() => change(shift(date,1))}><ChevronRight size={19}/></button>
-        <div className="today-slot">{date !== calendarToday && <button className="button compact" onClick={() => change(calendarToday)}>今天</button>}</div>
-      </div>
-    </header>
-    {showCalendar && <Modal title="選擇日期" sheet close={() => setShowCalendar(false)}>
-      <FoodCalendar date={date} today={calendarToday} foods={foods} settings={settings} change={next => {change(next);setShowCalendar(false)}}/>
-    </Modal>}
+    <FoodDateHeading title="每日總覽" {...{date,calendarToday,change,foods,settings}}/>
     <div className="dashboard-grid">
       <NutritionSummary foods={daily} {...{settings,date,calendarToday}} settingsLink={() => navigate('settings/goals')} details={openNutrition}/>
       <section className="quick-panel">
@@ -132,8 +140,8 @@ export function Dashboard({date, calendarToday, change, settings, foods, add, in
 }
 
 type HistoryMode = '日曆'|'每日'|'每週'|'搜尋'
-export function History({date, calendarToday, change, foods, settings, open, add, ingest}: {
-  date:string, calendarToday:string, change:(d:string)=>void, foods:Food[], settings:Settings, open:(row:Food)=>void, add:()=>void, ingest:()=>void,
+export function History({date, calendarToday, change, foods, settings, open, add, ingest, library}: {
+  date:string, calendarToday:string, change:(d:string)=>void, foods:Food[], settings:Settings, open:(row:Food)=>void, add:()=>void, ingest:()=>void, library:()=>void,
 }) {
   const [mode,setMode] = useState<HistoryMode>('日曆')
   const statuses = useLiveQuery(() => db.dailyStatuses.toArray(), [], [])
@@ -146,6 +154,7 @@ export function History({date, calendarToday, change, foods, settings, open, add
   const [status,setStatus] = useState('')
   const [min,setMin] = useState('')
   const [max,setMax] = useState('')
+  const [filterOpen,setFilterOpen] = useState(false)
   const weekStart = shift(date, -((new Date(date + 'T00:00:00Z').getUTCDay() + 6) % 7))
   const week = daysIn(recent(7,shift(weekStart,6)))
   const isComplete = (day:string) => statuses.some(r => r.date === day && r.completed) && foods.some(r => r.date === day)
@@ -158,30 +167,54 @@ export function History({date, calendarToday, change, foods, settings, open, add
   }).sort((a,b) => b.date.localeCompare(a.date) || (a.time ?? '99').localeCompare(b.time ?? '99'))
   const grouped = [...new Set(list.map(f => f.date))]
   const heading = mode === '每週' ? dateLabel(week[0]) + ' – ' + dateLabel(week[6]) : mode === '搜尋' ? '搜尋結果' : longDate(date)
-  return <>
-    <header className="page-heading"><div><div className="section-tag"><Utensils size={15}/>飲食紀錄</div><h1>飲食紀錄</h1><p>依日期或條件查找已記錄的餐點</p></div><div className="button-row"><button className="button primary" onClick={ingest}>匯入 AI 飲食紀錄</button><button className="button" onClick={add}>手動新增飲食</button></div></header>
+  const daily = mode === '日曆' || mode === '每日' ? list : foods.filter(food => food.date === date)
+  const summary = total(daily)
+  const countFilters = [from,to,meal,source,estimated,status,min,max].filter(Boolean).length
+  const clearFilters = () => {setFrom('');setTo('');setMeal('');setSource('');setEstimated('');setStatus('');setMin('');setMax('')}
+  return <div className="food-history stack">
+    <FoodDateHeading title="飲食紀錄" {...{date,calendarToday,change,foods,settings}}/>
+    <section className="energy-hero history-summary" aria-label="當日飲食摘要">
+      <div className="between wrap"><h2>當日飲食摘要</h2><span className="pill">{daily.length} 筆 · {isComplete(date) ? '已完成' : daily.length ? '尚未完成' : '尚無紀錄'}</span></div>
+      <div className="history-energy"><strong>{summary.calories == null ? '未記錄' : fmt(summary.calories)}</strong>{summary.calories != null && <small>大卡</small>}</div>
+      {summary.calories != null && daily.some(food => food.calories == null) && <p className="muted">已知小計，熱量資料不完整</p>}
+      <dl className="history-macros">{(['protein','carbs','fat'] as const).map(key => <div key={key} style={{borderInlineStartColor:nutrientColor(key)}}>
+        <dt>{names[key]}</dt><dd>{summary[key] == null ? '未記錄' : <><strong style={{color:'color-mix(in srgb,' + nutrientColor(key) + ' var(--nutrient-ink-mix),var(--text))'}}>{fmt(summary[key])}</strong> <small>{displayUnit(key)}</small></>}</dd>
+      </div>)}</dl>
+    </section>
+    <div className="history-actions">
+      <button className="button primary history-import" aria-label="匯入 AI 飲食紀錄" onClick={ingest}><strong>匯入 AI 飲食紀錄</strong><small>從 AI 匯入營養分析結果</small></button>
+      <button className="button" onClick={add}>手動新增飲食</button>
+      <button className="button" onClick={library}>常用與收藏</button>
+    </div>
     <div className="stack">
-      <section className="panel stack">
-        <div className="between wrap"><div className="segments">{(['日曆','每日','每週','搜尋'] as const).map(m => <button key={m} aria-pressed={m === mode} onClick={() => setMode(m)}>{m}</button>)}</div>{mode !== '搜尋' && <DateSwitch date={date} change={change}/>}</div>
-        {mode === '日曆' && <FoodCalendar date={date} today={calendarToday} foods={foods} settings={settings} change={change}/>}
-        {mode === '搜尋' && <div className="form-grid">
-          <Field label="食物名稱"><input type="search" value={search} onChange={e => setSearch(e.target.value)}/></Field>
+      <section className="stack history-selector">
+        <div className="segments">{(['日曆','每日','每週','搜尋'] as const).map(m => <button key={m} aria-pressed={m === mode} onClick={() => setMode(m)}>{m}</button>)}</div>
+        {mode === '日曆' && <div className="panel"><FoodCalendar date={date} today={calendarToday} foods={foods} settings={settings} change={change}/></div>}
+        {mode === '搜尋' && <div className="history-search">
+          <Field label="食物名稱"><input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="搜尋飲食紀錄"/></Field>
+          <button className="button" onClick={() => setFilterOpen(true)}>篩選{countFilters > 0 && '（' + countFilters + '）'}</button>
+        </div>}
+        {mode === '搜尋' && filterOpen && <Modal title="飲食搜尋篩選" sheet close={() => setFilterOpen(false)}>
+          <div className="stack"><div className="form-grid food-basic-fields">
           <Field label="餐別"><select value={meal} onChange={e => setMeal(e.target.value)}><option value="">全部</option>{[...new Set([...settings.meals.map(m => m.name), ...foods.map(f => f.meal)])].filter(Boolean).map(m => <option key={m}>{m}</option>)}</select></Field>
           <Field label="起始日期"><input type="date" value={from} onChange={e => setFrom(e.target.value)}/></Field>
           <Field label="結束日期"><input type="date" value={to} onChange={e => setTo(e.target.value)}/></Field>
-          <Field label="最低熱量（kcal）"><input type="number" min="0" value={min} onChange={e => setMin(e.target.value)}/></Field>
-          <Field label="最高熱量（kcal）"><input type="number" min="0" value={max} onChange={e => setMax(e.target.value)}/></Field>
+          <Field label="最低熱量（大卡）"><input type="number" min="0" inputMode="decimal" value={min} onChange={e => setMin(e.target.value)}/></Field>
+          <Field label="最高熱量（大卡）"><input type="number" min="0" inputMode="decimal" value={max} onChange={e => setMax(e.target.value)}/></Field>
           <Field label="來源"><select value={source} onChange={e => setSource(e.target.value)}><option value="">全部</option>{[...new Set([...sources,...foods.map(row => row.source)])].map(s => <option key={s}>{s}</option>)}</select></Field>
           <Field label="估算值"><select value={estimated} onChange={e => setEstimated(e.target.value)}><option value="">全部</option><option value="yes">估算</option><option value="no">非估算</option></select></Field>
           <Field label="Apple 健康匯出狀態"><select value={status} onChange={e => setStatus(e.target.value)}><option value="">全部</option>{states.map(s => <option key={s}>{s}</option>)}</select></Field>
-        </div>}
+          </div><div className="button-row"><button className="button" onClick={clearFilters}>清除篩選</button><button className="button primary" onClick={() => setFilterOpen(false)}>查看結果</button></div></div>
+        </Modal>}
       </section>
-      <section className="panel stack"><h2>{heading}</h2>
-        {mode === '每週' ? week.map(day => <div key={day} className="meal-group"><h3>{longDate(day)} <small className="muted">{isComplete(day) ? '已完成' : list.some(f => f.date === day) ? '尚未完成' : '未記錄'}</small></h3><Meals foods={list.filter(f => f.date === day)} settings={settings} open={open}/></div>) :
-          grouped.length ? grouped.map(day => <div key={day}>{mode === '搜尋' && <h3>{dateLabel(day)}</h3>}<Meals foods={list.filter(f => f.date === day)} settings={settings} open={open}/></div>) :
-          <Empty icon={<Utensils size={22}/>} title={mode === '搜尋' ? '沒有符合條件的飲食' : '尚未記錄飲食'}/>}
+      <section className="panel stack daily-food"><h2>{heading}</h2>
+        {mode === '每週' ? week.map(day => <div key={day} className="history-day"><h3>{longDate(day)} <small className="muted">{isComplete(day) ? '已完成' : list.some(f => f.date === day) ? '尚未完成' : '未記錄'}</small></h3><Meals foods={list.filter(f => f.date === day)} settings={settings} open={open} rich/></div>) :
+          grouped.length ? grouped.map(day => <div className="history-day" key={day}>{mode === '搜尋' && <h3>{dateLabel(day)}</h3>}<Meals foods={list.filter(f => f.date === day)} settings={settings} open={open} rich/></div>) :
+          <Empty icon={<Utensils size={22}/>} title={mode === '搜尋' ? '沒有符合條件的飲食' : '尚未記錄飲食'}>
+            {mode === '搜尋' ? <button className="button plain" onClick={() => {setSearch('');clearFilters()}}>清除搜尋</button> : '可從上方匯入 AI 分析結果、手動新增或選用常用食物。'}
+          </Empty>}
         {(mode === '日曆' || mode === '每日') && list.length > 0 && <DailyCompletion key={date} date={date} add={add}/>}
       </section>
     </div>
-  </>
+  </div>
 }

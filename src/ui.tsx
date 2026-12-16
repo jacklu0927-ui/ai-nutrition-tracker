@@ -7,7 +7,9 @@ import { clipboardRead, compress, readFile } from './files'
 
 export const dateLabel = (s: string) => s.replaceAll('-', '/')
 export type Notify = (message: string) => void
-export function Modal({title, close, children, editor, submitId, saving, sheet}: {title: string, close: () => void, children: ReactNode, editor?:boolean, submitId?:string, saving?:boolean, sheet?:boolean}) {
+export function Modal({title, close, children, editor, submitId, saving, sheet, page, action}: {
+  title:string, close:()=>void, children:ReactNode, editor?:boolean, submitId?:string, saving?:boolean, sheet?:boolean, page?:boolean, action?:ReactNode,
+}) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = ref.current
@@ -33,7 +35,8 @@ export function Modal({title, close, children, editor, submitId, saving, sheet}:
       viewport?.removeEventListener('resize',fitViewport)
       viewport?.removeEventListener('scroll',fitViewport)
       dialog.close()
-      if (opener instanceof HTMLElement && opener.isConnected && !document.querySelector('dialog[open]')) opener.focus({preventScroll:true})
+      const remaining = document.querySelector('dialog[open]')
+      if (opener instanceof HTMLElement && opener.isConnected && (!remaining || remaining.contains(opener))) opener.focus({preventScroll:true})
     }
   }, [])
   const dismiss = () => {
@@ -44,10 +47,42 @@ export function Modal({title, close, children, editor, submitId, saving, sheet}:
     const animation = dialog.animate([{transform:'translateY(0)'},{transform:'translateY(100%)'}],{duration:180,easing:'ease-in',fill:'forwards'})
     void animation.finished.then(close,() => {})
   }
+  if (page) return <dialog ref={ref} className="dialog food-page" onCancel={e => {e.preventDefault();close()}} aria-label={title}>
+    <header className="food-page-bar"><div className="food-page-bar-inner">
+      <button type="button" aria-label={editor ? undefined : '關閉'} className="button plain" onClick={close}><ChevronLeft size={19}/>{editor ? '取消' : '返回'}</button>
+      {editor && <span>{title}</span>}
+      {editor ? <button type="submit" form={submitId} disabled={saving} className="button primary" aria-label="儲存飲食">{saving ? '儲存中' : '儲存'}</button> : action}
+    </div></header>
+    <div className="food-page-content">{children}</div>
+  </dialog>
   return <dialog ref={ref} className={editor ? "dialog editor-dialog" : sheet ? "dialog choice-sheet" : "dialog"} onCancel={e => { e.preventDefault(); dismiss() }} aria-label={title}>
     <header className="dialog-header">{editor && <button type="button" className="button plain" onClick={close}>取消</button>}<h2>{title}</h2>{editor ? <button type="submit" form={submitId} disabled={saving} className="button plain" aria-label="儲存飲食">{saving ? "儲存中" : "儲存"}</button> : <button type="button" aria-label="關閉" className="icon-button" onClick={dismiss}><X size={21}/></button>}</header>
     <div className="dialog-content">{children}</div>
   </dialog>
+}
+type Confirmation = {title:string, message:string, accept:string, danger?:boolean}
+export function useConfirmation() {
+  const [request,setRequest] = useState<Confirmation>()
+  const response = useRef<(accepted:boolean)=>void>(undefined)
+  useEffect(() => () => { response.current?.(false) },[])
+  const confirm = (next:Confirmation) => new Promise<boolean>(resolve => {
+    response.current?.(false)
+    response.current = resolve
+    setRequest(next)
+  })
+  const finish = (accepted:boolean) => {
+    const resolve = response.current
+    response.current = undefined
+    setRequest(undefined)
+    resolve?.(accepted)
+  }
+  const confirmation = request && <Modal title={request.title} close={() => finish(false)} sheet>
+    <div className="stack food-confirmation"><p>{request.message}</p>
+      <div className="button-row"><button type="button" className="button" autoFocus onClick={() => finish(false)}>取消</button>
+        <button type="button" className={request.danger ? 'button danger confirm-danger' : 'button primary'} onClick={() => finish(true)}>{request.accept}</button></div>
+    </div>
+  </Modal>
+  return {confirm,confirmation}
 }
 export function Field({label, children}: {label:string, children:ReactNode}) {
   return <label className="field"><span>{label}</span>{children}</label>
@@ -55,8 +90,8 @@ export function Field({label, children}: {label:string, children:ReactNode}) {
 export function NumberField({label, value, change, positive = false}: {label:string, value:number | null | undefined, change:(n:number|null)=>void, positive?:boolean}) {
   return <Field label={label}><input type="number" inputMode="decimal" step="any" min={positive ? '0.000001' : '0'} placeholder="未填寫" value={value ?? ''} onChange={e => change(num(e.target.value))}/></Field>
 }
-export function NutrientFields({value, change}: {value: Nutrition, change:(v:Partial<Nutrition>)=>void}) {
-  return <div className="nutrient-inputs">{keys.map(key => <div className="nutrient-field" key={key} style={{borderInlineStartColor:nutrientColor(key)}}>
+export function NutrientFields({value, change, fields = keys}: {value: Nutrition, change:(v:Partial<Nutrition>)=>void, fields?:readonly (typeof keys[number])[]}) {
+  return <div className="nutrient-inputs">{fields.map(key => <div className="nutrient-field" key={key} style={{borderInlineStartColor:nutrientColor(key)}}>
     <NumberField label={names[key] + '（' + displayUnit(key) + '）'} value={value[key]} change={n => change({[key]: n})}/>
   </div>)}</div>
 }

@@ -33,8 +33,8 @@ export function FoodCalendar({date,today,foods,settings,change}:{
     next.setUTCMonth(next.getUTCMonth()+delta)
     setBrowsed({forDate:date,month:next.toISOString().slice(0,7)})
   }
-  return <div className="stack">
-    <div className="between">
+  return <div className="stack food-calendar-panel">
+    <div className="between calendar-month">
       <button type="button" className="icon-button" aria-label="上個月" onClick={() => moveMonth(-1)}><ChevronLeft size={19}/></button>
       <strong aria-live="polite">{month.slice(0,4)} 年 {Number(month.slice(5))} 月</strong>
       <button type="button" className="icon-button" aria-label="下個月" onClick={() => moveMonth(1)}><ChevronRight size={19}/></button>
@@ -52,6 +52,9 @@ export function FoodCalendar({date,today,foods,settings,change}:{
         </button>
       })}
     </div>
-    <small className="muted">淡綠：有飲食紀錄　淡紅：超出熱量目標　✓：已完成紀錄</small>
+    <ul className="calendar-legend" aria-label="日曆標記說明">
+      <li data-mark="recorded">有飲食紀錄</li><li data-mark="over">超出熱量目標</li>
+      <li><Check size={14} aria-hidden="true"/>已完成紀錄</li>
+    </ul>
   </div>
 }

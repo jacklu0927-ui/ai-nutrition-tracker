@@ -71,12 +71,17 @@ function MacroEnergyRatio({readings}: {readings:Reading[]}) {
   })
   const totalEnergy = amounts.reduce((sum,amount) => sum + amount.energy,0)
   if (amounts.length !== macros.length || !Number.isFinite(totalEnergy) || totalEnergy <= 0) return null
+  const shares = amounts.map(({key,energy}) => ({key, percent:energy / totalEnergy * 100}))
+  const rounded = new Map(shares.map(({key,percent}) => [key,Math.floor(percent)]))
+  const remaining = 100 - [...rounded.values()].reduce((sum,value) => sum + value,0)
+  const largestRemainders = [...shares].sort((a,b) => (b.percent % 1) - (a.percent % 1)).slice(0,remaining)
+  for (const {key,percent} of largestRemainders) rounded.set(key,Math.ceil(percent))
   return <figure className="macro-ratio" aria-label="三大營養素能量比例">
     <figcaption><h3>能量比例</h3><p>以三大營養素換算的能量為基準。每公克蛋白質與碳水各 4 大卡，脂肪 9 大卡。</p></figcaption>
-    <div className="macro-ratio-bar" aria-hidden="true">{amounts.map(({key,energy}) =>
-      <span key={key} style={{width:(energy / totalEnergy * 100) + '%',backgroundColor:nutrientColor(key)}}/>)}</div>
-    <ul className="macro-ratio-values">{amounts.map(({key,energy}) =>
-      <li key={key} style={{'--nutrient':nutrientColor(key)} as CSSProperties}>{names[key]} <strong>{fmt(energy / totalEnergy * 100)}%</strong></li>)}</ul>
+    <div className="macro-ratio-bar" aria-hidden="true">{shares.map(({key,percent}) =>
+      <span key={key} style={{width:percent + '%',backgroundColor:nutrientColor(key)}}/>)}</div>
+    <ul className="macro-ratio-values">{shares.map(({key}) =>
+      <li key={key} style={{'--nutrient':nutrientColor(key)} as CSSProperties}>{names[key]} <strong>{rounded.get(key)}%</strong></li>)}</ul>
   </figure>
 }
 
@@ -94,11 +99,34 @@ export function NutritionSummary({foods,settings,date,calendarToday,settingsLink
   </section>
 }
 
+function NutritionBreakdown({read,addedSugar,singleFood}: {read:(key:Nutrient)=>Reading,addedSugar?:number|null,singleFood?:boolean}) {
+  const macroReadings = macros.map(read)
+  return <>
+    <section className={singleFood ? 'panel detail-macros food-nutrition-summary' : 'panel detail-macros'}>
+      {singleFood && <Energy reading={read('calories')} label="熱量攝取"/>}
+      <h2>三大營養素</h2><div className="macro-strip">
+      {macroReadings.map(reading => <NutrientReading key={reading.key} reading={reading}/>)}
+    </div><MacroEnergyRatio readings={macroReadings}/></section>
+    <section className="panel grouped-nutrition">
+      {groups.map(({title:group,fields,tone}) => <div key={group} style={{'--nutrient':nutrientColor(tone)} as CSSProperties}><h2>{group}</h2>
+        {fields.map(key => <NutrientReading key={key} reading={read(key)} row/>)}
+        {group === '糖與膳食纖維' && addedSugar != null &&
+          <p className="muted">添加糖參考值 {fmt(addedSugar)} 公克。飲食紀錄的糖欄位為總糖。</p>}
+      </div>)}
+    </section>
+  </>
+}
+
+export function FoodNutrition({food}:{food:Food}) {
+  const read = (key:Nutrient) => ({key,value:food[key] ?? null,target:null,partial:false})
+  return <NutritionBreakdown read={read} singleFood/>
+}
+
 export function NutritionDetail({foods,settings,date,calendarToday,settingsLink,back}: DailyProps & {back:()=>void}) {
   const title = useRef<HTMLHeadingElement>(null)
   useEffect(() => { title.current?.focus({preventScroll:true}) },[])
   const read = dailyNutrition(foods,settings,date,calendarToday)
-  const macroReadings = macros.map(read)
+  const addedSugar = settings.plan !== '單純飲食紀錄' && date >= (settings.goalsSince ?? calendarToday) ? settings.addedSugar : null
   return <article className="nutrition-detail stack">
     <header className="subpage-heading">
       <button className="button plain" onClick={back}><ChevronLeft size={18}/>返回每日總覽</button>
@@ -106,16 +134,7 @@ export function NutritionDetail({foods,settings,date,calendarToday,settingsLink,
       <p className="muted"><time dateTime={date}>{date}</time> · App 飲食紀錄</p>
     </header>
     <Energy reading={read('calories')} label="熱量攝取"/>
-    <section className="panel detail-macros"><h2>三大營養素</h2><div className="macro-strip">
-      {macroReadings.map(reading => <NutrientReading key={reading.key} reading={reading}/>)}
-    </div><MacroEnergyRatio readings={macroReadings}/></section>
-    <section className="panel grouped-nutrition">
-      {groups.map(({title:group,fields,tone}) => <div key={group} style={{'--nutrient':nutrientColor(tone)} as CSSProperties}><h2>{group}</h2>
-        {fields.map(key => <NutrientReading key={key} reading={read(key)} row/>)}
-        {group === '糖與膳食纖維' && settings.plan !== '單純飲食紀錄' && date >= (settings.goalsSince ?? calendarToday) && settings.addedSugar != null &&
-          <p className="muted">添加糖參考值 {fmt(settings.addedSugar)} 公克。飲食紀錄的糖欄位為總糖。</p>}
-      </div>)}
-    </section>
+    <NutritionBreakdown read={read} addedSugar={addedSugar}/>
     <section className="panel nutrition-notes">
       <h2>資料與目標</h2>
       <p>{foods.length ? '已知小計只計入有填寫的營養值。上限表示應控制的每日攝取量。' : '這一天還沒有飲食紀錄。'}</p>
