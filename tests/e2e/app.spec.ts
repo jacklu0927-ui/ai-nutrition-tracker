@@ -2,6 +2,12 @@ import { expect, test, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 
 const nav = (page:Page, name:string) => page.getByRole('link',{name,exact:true}).filter({visible:true})
+async function includeRestingEnergy(page:Page) {
+  await page.getByRole('checkbox',{name:'匯入靜態能量'}).click()
+  const confirmation = page.getByRole('dialog',{name:'確認匯入靜態能量'})
+  await confirmation.getByRole('button',{name:'啟用匯入'}).click()
+  await expect(page.getByRole('checkbox',{name:'匯入靜態能量'})).toBeChecked()
+}
 async function deleteFood(page:Page) {
   await page.getByRole('button',{name:'刪除',exact:true}).click()
   await page.getByRole('dialog',{name:'刪除飲食',exact:true}).getByRole('button',{name:'確認刪除',exact:true}).click()
@@ -46,6 +52,7 @@ test('首次啟動、手動新增、修改刪除、日曆、趨勢與重新載�
   await expect(page.locator('.recharts-surface').first()).toBeVisible()
   await page.getByText('篩選',{exact:true}).click()
   await page.getByLabel('只統計已完成日期').check()
+  await page.getByRole('button',{name:'查看趨勢'}).click()
   await expect(page.getByText('統計 1 天')).toBeVisible()
   await nav(page,'首頁').click()
   await page.getByRole('button',{name:/編輯後玉米/}).click()
@@ -441,8 +448,8 @@ test('營養目標自動引用、編輯及刪除回退，並保留手動例外',
   await expect(page.getByText('設定已儲存')).toBeVisible()
   await nav(page,'健康數據').click()
   await page.getByRole('button',{name:'編輯身體數據'}).first().click()
-  page.once('dialog',dialog => dialog.accept())
-  await page.getByRole('button',{name:/刪除/}).click()
+  await page.getByRole('button',{name:'刪除身體數據'}).click()
+  await page.getByRole('dialog',{name:'刪除身體測量'}).getByRole('button',{name:'確認刪除'}).click()
   await goals()
   await expect(profile.getByText('75',{exact:true})).toBeVisible()
   await page.getByRole('button',{name:'編輯個人資料',exact:true}).click()
@@ -602,7 +609,7 @@ test.describe('趨勢範圍與統計', () => {
     await page.getByRole('button',{name:'預覽匯入'}).click()
     await page.getByRole('button',{name:'確認匯入健康資料'}).click()
     await nav(page,'趨勢分析').click()
-    const rangeLabel = (start:string) => page.getByText(start+' 至 '+day+'（台灣時間，含起訖日）',{exact:true})
+    const rangeLabel = (start:string) => page.getByText((start+' 至 '+day).replaceAll('-','/'),{exact:true})
     await expect(rangeLabel('2026-12-26')).toBeVisible()
     await expect(page.getByLabel('開始日期')).toHaveCount(0)
     await page.getByRole('button',{name:'最近 30 天'}).click()
@@ -622,17 +629,18 @@ test.describe('趨勢範圍與統計', () => {
     await expect(stat('最高值')).toHaveText('100 大卡')
     await expect(stat('最低值')).toHaveText('0 大卡')
     await expect(stat('期間累計')).toHaveText('100 大卡')
-    await page.locator('.recharts-area-dot').first().tap()
+    await page.locator('.recharts-bar-rectangle path').first().tap()
     const tooltip = page.locator('.trend-tooltip')
     await expect(tooltip).toContainText(prior)
     await expect(tooltip).not.toContainText('當日目標')
-    await page.locator('.recharts-area-dot').last().tap()
+    await page.locator('.recharts-bar-rectangle path').last().tap()
     await expect(tooltip).toContainText('已知小計，資料不完整')
     await expect(tooltip).toContainText('當日目標 200 大卡')
     await page.getByText('查看逐日數值',{exact:true}).click()
     await expect(page.getByRole('row',{name:new RegExp(earlier)})).toContainText('無紀錄')
     await page.getByText('篩選',{exact:true}).click()
     await page.getByLabel('只統計已完成日期').check()
+    await page.getByRole('button',{name:'查看趨勢'}).click()
     await expect(days(1)).toBeVisible()
     await expect(stat('期間累計')).toHaveText('0 大卡')
     const editor = await context.newPage()
@@ -640,7 +648,9 @@ test.describe('趨勢範圍與統計', () => {
     await editor.goto('./')
     await add(editor,'同時新增的餐點','40')
     await expect(days(0)).toBeVisible()
+    await page.getByRole('button',{name:'篩選',exact:true}).click()
     await page.getByLabel('只統計已完成日期').uncheck()
+    await page.getByRole('button',{name:'查看趨勢'}).click()
     await expect(stat('期間累計')).toHaveText('140 大卡')
     await editor.getByRole('button',{name:/同時新增的餐點/}).click()
     await editor.getByRole('button',{name:'編輯',exact:true}).click()
@@ -652,19 +662,24 @@ test.describe('趨勢範圍與統計', () => {
     await expect(stat('期間累計')).toHaveText('100 大卡')
     await editor.close()
 
+    await page.getByRole('button',{name:'篩選',exact:true}).click()
     await page.getByLabel('只統計已完成日期').check()
     await page.getByRole('combobox',{name:/^資料來源/}).selectOption('apple')
+    await page.getByRole('button',{name:'查看趨勢'}).click()
     await expect(stat('期間累計')).toHaveText('1,200 大卡')
     await expect(page.getByText('採用來源 來源乙、來源甲')).toBeVisible()
+    await page.getByRole('button',{name:'篩選',exact:true}).click()
     await page.getByRole('combobox',{name:/^指定健康來源/}).selectOption('來源甲')
+    await page.getByRole('button',{name:'查看趨勢'}).click()
     await expect(stat('期間累計')).toHaveText('1,000 大卡')
-    await page.getByLabel('分析類別').selectOption('activity')
+    await page.getByRole('button',{name:'日常活動',exact:true}).click()
     await expect(stat('期間累計')).toHaveText('400 步')
     await expect(stat('最低值')).toHaveText('0 步')
-    await page.getByLabel('分析類別').selectOption('body')
-    await page.getByLabel('分析指標').selectOption('bmr_kcal')
+    await page.getByRole('button',{name:'身體數據',exact:true}).click()
+    await page.getByRole('button',{name:/基礎代謝率 BMR.*期間平均/}).click()
+    await page.getByRole('button',{name:'設為主圖'}).click()
     await expect(days(1)).toBeVisible()
-    await expect(stat('每日平均')).toHaveText('1,500 大卡')
+    await expect(stat('期間平均')).toHaveText('1,500 大卡')
     await expect(stat('期間累計')).toHaveCount(0)
     await start.fill('2026-12-30')
     await expect(page.getByText('此期間沒有可繪製的資料')).toBeVisible()
@@ -715,7 +730,7 @@ test('UI01 首頁、完整營養資訊、主題與手機版面', async ({page,br
     activity_daily:[{date:'2026-12-16',steps:6240,active_energy_kcal:280,resting_energy_kcal:0}],
   }))
   await page.getByRole('button',{name:'預覽匯入'}).click()
-  await page.getByLabel('匯入靜態能量').check()
+  await includeRestingEnergy(page)
   await page.getByRole('button',{name:'確認匯入健康資料'}).click()
   await nav(page,'首頁').click()
   await expect(page.getByText('測量日期 2026-12-15')).toBeVisible()
@@ -909,4 +924,123 @@ test('UI02 飲食全頁、搜尋、收藏、手機表單與日曆', async ({page
   await page.getByRole('button',{name:'手動新增飲食'}).click()
   await editor.getByRole('button',{name:'匯入 AI 飲食紀錄'}).click()
   await expect(importer.locator('[aria-current=step]')).toHaveText('匯入資料')
+})
+
+test('UI03 趨勢詳情、健康匯入與測量歷史', async ({page,browserName}) => {
+  await page.setViewportSize({width:390,height:844})
+  await page.emulateMedia({colorScheme:'light',reducedMotion:'reduce'})
+  await page.clock.setFixedTime(new Date('2026-12-16T04:20:00Z'))
+  const dates = ['2026-12-10','2026-12-11','2026-12-12','2026-12-13','2026-12-14','2026-12-15','2026-12-16']
+  await page.goto('./')
+  await page.getByRole('button',{name:'匯入 AI 飲食紀錄',exact:true}).click()
+  await page.getByLabel('貼上 JSON').fill(JSON.stringify(dates.map((date,index) => ({
+    food:'測試餐點 ' + (index+1),date,meal:'午餐',calories:[1790,1410,1890,1520,1950,1720,1640][index],
+    protein:[86,75,94,82,99,88,90][index],carbs:180 + index*7,fat:52 + index,sugar:index === 2 ? null : 28 + index,
+    fiber:20 + index,sodium:1650 + index*30,
+  }))))
+  await page.getByRole('button',{name:'確認匯入 7 筆'}).click()
+
+  const capture = async (name:string) => {
+    if (browserName !== 'chromium' || !process.env.PW_CAPTURE_UI03) return
+    await expect(page.locator('.toast')).toBeHidden()
+    await page.mouse.move(1,1)
+    const {height,fullPage} = await page.evaluate(() => {
+      const active = [...document.querySelectorAll('dialog[open]')].at(-1)
+      if (active) {active.scrollTop = 0;return {height:active.scrollHeight + 2,fullPage:false}}
+      window.scrollTo(0,0)
+      return {height:document.documentElement.scrollHeight,fullPage:true}
+    })
+    await page.setViewportSize({width:390,height})
+    await page.screenshot({path:'outputs/ui03-'+name+'.png',fullPage,animations:'disabled'})
+    await page.setViewportSize({width:390,height:844})
+  }
+  await nav(page,'健康數據').click()
+  const payload = JSON.stringify({
+    schema_version:1,type:'apple_health_import',timezone:'Asia/Taipei',exported_at:'2026-12-16T12:00:00+08:00',
+    range:{start:dates[0],end:dates[6]},
+    body_measurements:[{date:dates[0],weight_kg:66.2,body_fat_percent:24.2,source:'體重計'},
+      {date:dates[2],weight_kg:66.4,body_fat_percent:23.8,bmi:22.4,source:'體重計'},
+      {date:dates[4],weight_kg:65.8,body_fat_percent:23.5,muscle_mass_kg:31.4,bmr_kcal:1390,source:'體重計'},
+      {date:dates[6],weight_kg:65.4,bmi:22.1,source:'體重計'},{date:dates[5],waist_cm:75,source:'手動記錄'}],
+    nutrition_daily:[{date:dates[6],calories:1650,protein:91,source:'Apple 健康',completeness:'complete'}],
+    activity_daily:[...dates.map((date,index) => ({date,steps:[2300,5100,0,5700,4800,7100,6240][index],
+      active_energy_kcal:index === 2 ? 0 : 180 + index*18,resting_energy_kcal:index === 2 ? null : 1300 + index*24,source:'Apple Watch',completeness:index === 2 ? 'partial' : 'complete'})),{resting_kcal:1200}],
+  })
+  const preview = async () => {
+    await page.getByRole('button',{name:'更新資料',exact:true}).click()
+    await page.getByRole('button',{name:'匯入健康 JSON'}).click()
+    await page.getByLabel('貼上 JSON').fill(payload)
+    await page.getByRole('button',{name:'預覽匯入'}).click()
+    await expect(page.getByRole('heading',{name:'匯入預覽',exact:true})).toBeVisible()
+  }
+  await preview()
+  await expect(page.getByText(/日期不明的靜態能量已略過/)).toBeVisible()
+  await expect(page.getByRole('checkbox',{name:'匯入靜態能量'})).not.toBeChecked()
+  await page.getByRole('checkbox',{name:'匯入靜態能量'}).click()
+  await page.getByRole('dialog',{name:'確認匯入靜態能量'}).getByRole('button',{name:'取消',exact:true}).click()
+  await expect(page.getByRole('checkbox',{name:'匯入靜態能量'})).not.toBeChecked()
+  await includeRestingEnergy(page)
+  await capture('health-import')
+  await page.getByRole('button',{name:'確認匯入健康資料'}).click()
+  await expect(page.getByText(/已處理 13 筆有效資料/)).toBeVisible()
+  await preview()
+  await expect(page.getByText(/同日期與來源已有資料/)).toBeVisible()
+  await includeRestingEnergy(page)
+  await page.getByRole('button',{name:'確認匯入健康資料'}).click()
+  for (const warning of ['關閉備份提醒','關閉離線通知']) {
+    const button = page.getByRole('button',{name:warning,exact:true})
+    if (await button.isVisible()) await button.click()
+  }
+  await expect(page.locator('.health-weight')).toContainText('65.4')
+  await expect(page.locator('.health-steps')).toContainText('6,240')
+  for (const width of [375,390,430]) {
+    await page.setViewportSize({width,height:844})
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+  }
+  await page.setViewportSize({width:390,height:844})
+  await page.emulateMedia({colorScheme:'dark'})
+  await expect(page.locator('html')).toHaveAttribute('data-palette','dark')
+  await page.getByRole('button',{name:'關閉通知'}).click()
+  await expect(page.getByText(/已處理 13 筆有效資料/)).toHaveCount(0)
+  await page.emulateMedia({colorScheme:'light'})
+  await page.getByRole('button',{name:'身體測量歷史',exact:true}).click()
+  const history = page.getByRole('dialog',{name:'身體測量歷史'})
+  await expect(history.locator('.history-month')).toHaveCount(1)
+  await expect(history.locator('.health-timeline-row')).toHaveCount(5)
+  await expect(history.getByRole('button',{name:/腰圍 75 cm/})).toContainText('手動記錄')
+  await capture('body-history')
+  await history.getByRole('button',{name:/65.4 公斤/}).click()
+  const reading = page.getByRole('dialog',{name:'身體測量詳細資訊'})
+  await expect(reading.getByText(/2026-12-16 · 體重計/)).toBeVisible()
+  await reading.getByRole('button',{name:'編輯身體數據'}).click()
+  const editor = page.getByRole('dialog',{name:'編輯身體數據'})
+  await expect(editor.getByLabel('體重（公斤）',{exact:true})).toHaveValue('65.4')
+  await editor.getByRole('button',{name:'取消',exact:true}).click()
+  await reading.getByRole('button',{name:'關閉'}).click()
+  await history.getByRole('button',{name:'關閉'}).click()
+
+  await nav(page,'趨勢分析').click()
+  await expect(page.getByText('採用來源 App 飲食紀錄')).toBeVisible()
+  await capture('nutrition')
+  await page.emulateMedia({colorScheme:'dark'})
+  await expect(page.locator('html')).toHaveAttribute('data-palette','dark')
+  await page.emulateMedia({colorScheme:'light'})
+  await page.getByRole('button',{name:/^蛋白質 每日平均/}).click()
+  const metric = page.getByRole('dialog',{name:'蛋白質詳細趨勢'})
+  await expect(metric.getByRole('heading',{name:'蛋白質趨勢',exact:true})).toBeVisible()
+  await expect(metric.getByText('2026/12/10 至 2026/12/16',{exact:true})).toBeVisible()
+  await expect(metric.getByText('採用來源 App 飲食紀錄')).toBeVisible()
+  await expect(metric.getByText('87.7 公克',{exact:true})).toBeVisible()
+  await capture('nutrient-detail')
+  await metric.getByRole('button',{name:'最近 30 天'}).click()
+  await expect(metric.getByText('2026/11/17 至 2026/12/16',{exact:true})).toBeVisible()
+  await metric.getByRole('button',{name:'自訂範圍'}).click()
+  await metric.getByLabel('開始日期').fill('2026-12-16')
+  await expect(metric.getByText('統計 1 天')).toBeVisible()
+  await metric.getByRole('button',{name:'關閉'}).click()
+  await expect(page.getByText('2026/12/10 至 2026/12/16',{exact:true})).toBeVisible()
+  await page.getByRole('button',{name:'身體數據',exact:true}).click()
+  await expect(page.getByText('期間變化 -0.8 公斤')).toBeVisible()
+  await page.getByRole('button',{name:'日常活動',exact:true}).click()
+  await expect(page.locator('.trend-stat').filter({hasText:'最低值'})).toContainText('0 步')
 })

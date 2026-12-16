@@ -7,8 +7,8 @@ import { clipboardRead, compress, readFile } from './files'
 
 export const dateLabel = (s: string) => s.replaceAll('-', '/')
 export type Notify = (message: string) => void
-export function Modal({title, close, children, editor, submitId, saving, sheet, page, action}: {
-  title:string, close:()=>void, children:ReactNode, editor?:boolean, submitId?:string, saving?:boolean, sheet?:boolean, page?:boolean, action?:ReactNode,
+export function Modal({title, close, children, editor, submitId, saving, sheet, page, action, saveLabel = '儲存飲食'}: {
+  title:string, close:()=>void, children:ReactNode, editor?:boolean, submitId?:string, saving?:boolean, sheet?:boolean, page?:boolean, action?:ReactNode, saveLabel?:string,
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -51,7 +51,7 @@ export function Modal({title, close, children, editor, submitId, saving, sheet, 
     <header className="food-page-bar"><div className="food-page-bar-inner">
       <button type="button" aria-label={editor ? undefined : '關閉'} className="button plain" onClick={close}><ChevronLeft size={19}/>{editor ? '取消' : '返回'}</button>
       {editor && <span>{title}</span>}
-      {editor ? <button type="submit" form={submitId} disabled={saving} className="button primary" aria-label="儲存飲食">{saving ? '儲存中' : '儲存'}</button> : action}
+      {editor ? <button type="submit" form={submitId} disabled={saving} className="button primary" aria-label={saveLabel}>{saving ? '儲存中' : '儲存'}</button> : action}
     </div></header>
     <div className="food-page-content">{children}</div>
   </dialog>
@@ -86,6 +86,14 @@ export function useConfirmation() {
 }
 export function Field({label, children}: {label:string, children:ReactNode}) {
   return <label className="field"><span>{label}</span>{children}</label>
+}
+export function LocalDateField({label,value,change,time,required}: {label:string,value:string,change:(value:string)=>void,time?:boolean,required?:boolean}) {
+  return <Field label={label}><span className="food-date-input">
+    <span aria-hidden="true">{value ? value.replaceAll('-','/') : time ? '選擇時間' : '選擇日期'}</span>
+    <input type={time ? 'time' : 'date'} value={value} required={required} aria-label={label}
+      onClick={e => {try {e.currentTarget.showPicker?.()} catch { /* native picker */ }}}
+      onChange={e => change(e.target.value)}/>
+  </span></Field>
 }
 export function NumberField({label, value, change, positive = false}: {label:string, value:number | null | undefined, change:(n:number|null)=>void, positive?:boolean}) {
   return <Field label={label}><input type="number" inputMode="decimal" step="any" min={positive ? '0.000001' : '0'} placeholder="未填寫" value={value ?? ''} onChange={e => change(num(e.target.value))}/></Field>
@@ -124,8 +132,13 @@ export function RangePicker({range, change, forExport = false, selection}: {
       }}>{label}</button>
     })}{selection && <button type="button" aria-pressed={selection.preset === 'custom'} onClick={() => selection.change('custom')}>自訂範圍</button>}</div>
     {(!selection || selection.preset === 'custom') && <div className="form-grid">
-      <Field label="開始日期"><input type="date" value={range.start} onChange={e => change({...range, start:e.target.value || (selection ? '' : range.start)})}/></Field>
-      <Field label="結束日期"><input type="date" value={range.end} onChange={e => change({...range, end:e.target.value || (selection ? '' : range.end)})}/></Field>
+      {selection ? <>
+        <LocalDateField label="開始日期" value={range.start} change={start => change({...range,start})}/>
+        <LocalDateField label="結束日期" value={range.end} change={end => change({...range,end})}/>
+      </> : <>
+        <Field label="開始日期"><input type="date" value={range.start} onChange={e => change({...range,start:e.target.value || range.start})}/></Field>
+        <Field label="結束日期"><input type="date" value={range.end} onChange={e => change({...range,end:e.target.value || range.end})}/></Field>
+      </>}
     </div>}
   </div>
 }

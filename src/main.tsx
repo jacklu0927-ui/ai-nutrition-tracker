@@ -11,6 +11,7 @@ import { NutritionDetail } from './nutrition-view'
 import { Modal } from './ui'
 import './styles.css'
 import './food-ui.css'
+import './analysis-ui.css'
 
 const Trends = lazy(async () => ({default:(await import('./trends')).Trends}))
 const Health = lazy(async () => ({default:(await import('./health')).Health}))
