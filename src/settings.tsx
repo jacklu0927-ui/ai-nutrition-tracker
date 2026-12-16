@@ -2,7 +2,7 @@ import { useLiveQuery } from "dexie-react-hooks"
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Copy, Database, Download, Monitor, Moon, Sun, Trash2 } from 'lucide-react'
 import {
-  bodyLabels, daysIn, errorText, factors, fmt, keys, names, now, recent, settingsSchema, today, total, displayUnit, nutrientColor,
+  bodyLabels, daysIn, errorText, factors, fmt, fmtAmount, keys, names, now, recent, settingsSchema, today, total, displayUnit, nutrientColor,
   goalBodyKeys, goalBodyOverrides, latestGoalMeasurements, shortcut, type GoalBodyKey,
   type Nutrient, type Range, type Settings,
 } from './domain'
@@ -23,7 +23,7 @@ type Section = keyof typeof sections
 type PreferenceSection = 'profile'|'goals'|'appearance'|'meals'|'shortcuts'
 const mainTargets = ['calories','protein','carbs','fat'] as const
 const limits = ['saturated_fat','trans_fat','sodium'] as const
-const showAmount = (key:Nutrient,value:number|null) => value == null ? '未設定' : fmt(value) + ' ' + displayUnit(key)
+const showAmount = (key:Nutrient,value:number|null) => fmtAmount(value,key,displayUnit(key))
 const settingRoute = (section:Section) => 'settings/' + section
 const openSetting = (section:Section) => {location.hash = settingRoute(section)}
 const taipeiTime = (at:string) => new Date(at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})
@@ -135,7 +135,7 @@ function Storage({settings,notify,analysis}: {settings:Settings,notify:Notify,an
       }}/></Field>
       <p className="muted">使用 App 時，距離上次備份達到設定天數就會提醒。已有飲食紀錄且從未備份時，也會提醒。</p>
     </section>
-    <section className="panel stack backup-restore"><div><h2>還原備份</h2><p className="muted">選擇檔案後，先檢查內容，再選擇要如何還原。</p></div>
+    <section className="panel stack backup-restore"><h2>還原備份</h2>
       <label className="button file-control">選擇備份檔案<input aria-label="選擇備份檔案" disabled={busy} type="file" accept=".json,application/json" onChange={e => {
         const selected = e.currentTarget.files?.[0];e.currentTarget.value = '';setFile(undefined)
         if (selected) void run(async () => {
@@ -153,8 +153,8 @@ function Storage({settings,notify,analysis}: {settings:Settings,notify:Notify,an
           setFile({name:selected.name,raw,createdAt:parsed.created_at,count:Object.values(data).reduce((sum,rows) => sum + rows.length,0),hasPhotos:data.photos.length > 0,contents})
         })
       }}/></label>
-      {file && <div className="inner-panel stack backup-file"><strong>已通過檔案驗證</strong><p>{file.name}</p><small>建立於 {taipeiTime(file.createdAt)} · {file.count} 筆資料 · {file.hasPhotos ? '含照片' : '無照片'}</small>
-        <dl className="backup-counts">{file.contents.map(({label,count}) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>
+      {file && <div className="inner-panel stack backup-file"><strong>已通過檔案驗證</strong><p>{file.name}</p><small>建立於 {taipeiTime(file.createdAt)} · {fmt(file.count,'count')} 筆資料 · {file.hasPhotos ? '含照片' : '無照片'}</small>
+        <dl className="backup-counts">{file.contents.map(({label,count}) => <div key={label}><dt>{label}</dt><dd>{fmt(count,'count')}</dd></div>)}</dl>
         <Field label="還原模式"><select value={mode} onChange={e => setMode(e.target.value as typeof mode)}><option value="merge">合併資料（保留現有紀錄）</option><option value="replace">完整覆蓋</option></select></Field>
         <button className="button primary" disabled={busy} onClick={async () => {
           const photoWarning = file.hasPhotos ? '' : '此備份沒有照片，覆蓋後現有照片會移除。'
@@ -213,8 +213,8 @@ function AnalysisExport({close,settings,notify}:{close:()=>void,settings:Setting
       return {schema_version:1, type:'nutrition_analysis', timezone:'Asia/Taipei',range,goals:Object.fromEntries(keys.map(key => [key,activeGoal(settings,key,today())])),goal_reference_date:today(),daily,body,apple}
     })
     const summary = ['飲食與健康摘要',range.start + ' 至 ' + range.end,
-      ...Object.entries(data.goals).filter(([,v]) => v != null).map(([k,v]) => names[k as keyof typeof names] + '目前設定（' + data.goal_reference_date + '） ' + fmt(v)),
-      ...(data.daily ?? []).flatMap(d => ['\n' + d.date + ' · ' + d.status, ...keys.map(k => names[k] + ' ' + (d.totals[k] == null ? '未取得' : fmt(d.totals[k]) + ' ' + displayUnit(k))),
+      ...keys.filter(key => data.goals[key] != null).map(key => names[key] + '目前設定（' + data.goal_reference_date + '） ' + data.goals[key]),
+      ...(data.daily ?? []).flatMap(d => ['\n' + d.date + ' · ' + d.status, ...keys.map(k => names[k] + ' ' + (d.totals[k] == null ? '—' : d.totals[k] + ' ' + displayUnit(k))),
         ...d.entries.map(r => r.meal + '　' + r.food + (r.estimated ? '（估算）' : ''))]),
       ...([['身體數據',data.body],['Apple 健康營養',data.apple?.nutrition],['Apple 健康活動',data.apple?.activity]] as const).flatMap(([title,rows]) => rows ? ['\n' + title,...rows.map(r =>
         Object.entries(r).filter(([,v]) => v != null).map(([k,v]) => k + ' ' + (typeof v === 'object' ? JSON.stringify(v) : String(v))).join('　'))] : []),
@@ -229,7 +229,7 @@ function AnalysisExport({close,settings,notify}:{close:()=>void,settings:Setting
   })
   const [problem,setProblem] = useState('')
   return <Modal title="匯出供 AI 分析" page close={close}>
-    <div className="stack"><header className="food-page-heading"><h1>匯出供 AI 分析</h1><p>先選擇日期範圍與要納入的紀錄。</p></header>
+    <div className="stack"><header className="food-page-heading"><h1>匯出供 AI 分析</h1></header>
       <section className="panel stack"><RangePicker range={range} change={r => {setRange(r);setPreview(undefined)}} forExport/>
       <div className="button-row">{(['food','body','apple'] as const).map((key,i) => <label className="check" key={key}><input type="checkbox" checked={types[key]} onChange={e => {setTypes({...types,[key]:e.target.checked});setPreview(undefined)}}/>{['飲食','身體數據','Apple 健康'][i]}</label>)}</div>
       <Notice>匯出內容由你自行保管或分享。照片不會包含在分析匯出中。分享前請檢查名稱、備註與健康資料。</Notice>
@@ -336,7 +336,7 @@ function Preferences({settings,notify,section,reference}:{settings:Settings,noti
     <Field label="性別（公式係數）"><select value={draft.sex} onChange={e => {patch({sex:e.target.value as Settings['sex']});showSuggestion()}}><option>未設定</option><option>男</option><option>女</option></select></Field>
   </>
   return <><form className="stack settings-preferences" onSubmit={section === 'goals' ? saveGoals.submit : save.submit}>
-    {section === 'appearance' && <section className="panel stack"><h2>主題配色</h2><p className="muted">跟隨系統會依目前裝置設定切換淺色與深色。</p><div className="segments appearance-segments">{([
+    {section === 'appearance' && <section className="panel stack"><h2>主題配色</h2><div className="segments appearance-segments">{([
         ['system','跟隨系統',Monitor],['light','淺色',Sun],['dark','深色',Moon],
       ] as const).map(([key,label,Icon]) => <button type="button" key={key} aria-pressed={draft.theme === key} onClick={() => patch({theme:key})}><Icon size={16}/>{label}</button>)}</div>
     </section>}
@@ -358,12 +358,12 @@ function Preferences({settings,notify,section,reference}:{settings:Settings,noti
       <section className="panel stack" aria-labelledby="profile-heading">
         <div className="between"><h2 id="profile-heading">個人資料與能量估算</h2><button type="button" className="button" onClick={() => setEditingBody(!editingBody)}>{editingBody ? '完成編輯個人資料' : '編輯個人資料'}</button></div>
         {section === 'goals' && <div className="stack">
-          <p className="muted settings-personal-line">年齡 {draft.age == null ? '未填寫' : draft.age + ' 歲'} · 性別 {draft.sex === '未設定' ? '未填寫' : draft.sex}</p>
+          <p className="muted settings-personal-line">年齡 {fmtAmount(draft.age,'count','歲')} · 性別 {draft.sex === '未設定' ? '未填寫' : draft.sex}</p>
           <dl className="settings-body-summary">{([
             ['height_cm','身高','公分'],['weight_kg','體重','公斤'],['body_fat_percent','體脂率','%'],
           ] as const).map(([key,label,unit]) => {
             const value = reading(key)
-            return <div key={key}><dt>{label}</dt><dd>{value == null ? '未填寫' : <><span>{fmt(value)}</span> <small>{unit}</small></>}</dd></div>
+            return <div key={key}><dt>{label}</dt><dd>{value == null ? fmt(value,key) : <><span>{fmt(value,key)}</span> <small>{unit}</small></>}</dd></div>
           })}</dl>
         </div>}
         {section === 'goals' && <details className="settings-advanced"><summary>完整資料與引用來源</summary>
@@ -372,18 +372,18 @@ function Preferences({settings,notify,section,reference}:{settings:Settings,noti
             const manual = Object.hasOwn(overrides,key) && (key !== 'bmr_kcal' || overrides[key] != null)
             const value = key === 'bmr_kcal' ? estimate.bmr : reading(key)
             const measurement = key === 'bmr_kcal' ? estimate.measurement : manual ? undefined : row
-            return <div key={key}><dt>{bodyLabels[key]}<small>{manual ? '手動設定' : '自動引用'}{measurement ? ' · ' + measurement.date + ' · ' + measurement.source : key === 'bmr_kcal' && !manual ? ' · ' + estimate.source : ''}</small></dt><dd>{value == null ? '未填寫' : fmt(value)}</dd></div>
+            return <div key={key}><dt>{bodyLabels[key]}<small>{manual ? '手動設定' : '自動引用'}{measurement ? ' · ' + measurement.date + ' · ' + measurement.source : key === 'bmr_kcal' && !manual ? ' · ' + estimate.source : ''}</small></dt><dd>{fmt(value,key)}</dd></div>
           })}</dl>
           <a className="button" href="#settings/profile">查看個人資料</a>
         </details>}
         {section === 'profile' && <dl className="settings-readings">
-          <div><dt>年齡（歲）</dt><dd>{draft.age ?? '未填寫'}</dd></div><div><dt>性別</dt><dd>{draft.sex === '未設定' ? '未填寫' : draft.sex}</dd></div>
+          <div><dt>年齡（歲）</dt><dd>{fmt(draft.age,'count')}</dd></div><div><dt>性別</dt><dd>{draft.sex === '未設定' ? '未填寫' : draft.sex}</dd></div>
           {goalBodyKeys.map(key => {
             const value = key === 'bmr_kcal' ? estimate.bmr : reading(key)
             const row = reference?.[key]
             const source = key === 'bmr_kcal' ? estimate.measurement ? estimate.measurement.date + ' · ' + estimate.measurement.source : estimate.source
               : Object.hasOwn(overrides,key) ? '手動設定' : row ? row.date + ' · ' + row.source : ''
-            return <div key={key}><dt>{bodyLabels[key]}{source && <small>{source}</small>}</dt><dd>{value == null ? '未填寫' : fmt(value)}</dd></div>
+            return <div key={key}><dt>{bodyLabels[key]}{source && <small>{source}</small>}</dt><dd>{fmt(value,key)}</dd></div>
           })}
         </dl>}
         {reference == null && <p className="muted">正在讀取已儲存的身體數據。</p>}
@@ -410,14 +410,13 @@ function Preferences({settings,notify,section,reference}:{settings:Settings,noti
         <Field label="平日活動情況"><select value={draft.factor} onChange={e => {patch({factor:Number(e.target.value)});showSuggestion()}}>{factors.map((v,i) => <option key={v} value={v}>{['久坐 · 大多坐著，少有運動','輕度 · 日常走路或偶爾運動','中度 · 每週規律運動','高度 · 幾乎每天運動或工作常需走動','極高度 · 高強度訓練或重體力工作'][i]}</option>)}</select></Field>
         <dl className="settings-energy"><div><dt>基礎代謝率 BMR</dt><dd>{showAmount('calories',estimate.bmr)}</dd><small>{estimate.source}</small></div>
           <div><dt>每日總能量消耗 TDEE</dt><dd>{showAmount('calories',estimate.tdee)}</dd><small>{estimate.manualTdee ? '手動設定' : '依 BMR 與活動程度估算'}</small></div></dl>
-        <p className="muted">Apple 健康活動與靜態能量僅供參考。</p>
         <details className="settings-advanced"><summary>進階設定</summary>
           <div className="stack">
             <NumberField label="手動 BMR（大卡）" positive value={overrides.bmr_kcal} change={value => editReading('bmr_kcal',value)}/>
             {Object.hasOwn(overrides,'bmr_kcal') && <button type="button" className="button" onClick={() => {restoreReading('bmr_kcal');showSuggestion()}}>恢復自動引用基礎代謝率</button>}
             <NumberField label="手動 TDEE（大卡）" positive value={draft.tdee} change={tdee => {patch({tdee});showSuggestion()}}/>
-            <p>BMR {fmt(estimate.bmr)} 大卡 · {estimate.source}。TDEE 採{estimate.manualTdee ? '手動值' : ' BMR × ' + draft.factor}。</p>
-            <p>Mifflin–St Jeor 成人公式：10 × 體重（公斤）＋ 6.25 × 身高（公分）− 5 × 年齡＋性別係數（男 +5、女 −161）。活動與靜態能量僅供參考。</p>
+            <p>BMR {fmtAmount(estimate.bmr,'bmr_kcal','大卡')} · {estimate.source}。TDEE 採{estimate.manualTdee ? '手動值' : ' BMR × ' + draft.factor}。</p>
+            <p>Mifflin–St Jeor 成人公式：10 × 體重（公斤）＋ 6.25 × 身高（公分）− 5 × 年齡＋性別係數（男 +5、女 −161）。</p>
             <p>建議熱量依管理模式調整 TDEE。脂肪約占 30%，蛋白質占 20% 至 25%，其餘由碳水化合物補足。</p>
             <dl>{[...sourceGroups].map(([source,labels]) => <div key={source}><dt>{source}</dt><dd>{labels.join('、')}</dd></div>)}</dl>
           </div>
@@ -511,10 +510,10 @@ export function SettingsPage({settings,notify}: {settings:Settings,notify:Notify
   const bodyValue = (key:GoalBodyKey) => Object.hasOwn(overrides,key) ? overrides[key] ?? null : reference?.[key]?.[key] ?? null
   const [analysis,setAnalysis] = useState(false)
   const bodyPreview = ([['height_cm','公分'],['weight_kg','公斤'],['body_fat_percent','%']] as const)
-    .flatMap(([key,unit]) => {const value = bodyValue(key);return value == null ? [] : [bodyLabels[key].split('（')[0] + ' ' + fmt(value) + ' ' + unit]})
+    .flatMap(([key,unit]) => {const value = bodyValue(key);return value == null ? [] : [bodyLabels[key].split('（')[0] + ' ' + fmtAmount(value,key,unit)]})
   return <div className="settings-page stack">
     {section ? <SettingsHeading title={sections[section]} back>{section === 'goals' ? '依身體資料與活動程度整理每日目標。' : undefined}</SettingsHeading> :
-      <SettingsHeading title="設定">管理個人資料、飲食目標與本機紀錄。</SettingsHeading>}
+      <SettingsHeading title="設定"/>}
     {!section && <div className="stack settings-hub">
       <section className="panel settings-feature"><h2>個人與目標</h2>
         <SettingRow section="profile">{bodyPreview.length ? bodyPreview.join(' · ') : '尚未填寫基本身體數據'}</SettingRow>

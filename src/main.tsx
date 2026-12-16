@@ -17,6 +17,7 @@ import './settings-ui.css'
 const Trends = lazy(async () => ({default:(await import('./trends')).Trends}))
 const Health = lazy(async () => ({default:(await import('./health')).Health}))
 const SettingsPage = lazy(async () => ({default:(await import('./settings')).SettingsPage}))
+const MealDetails = lazy(async () => ({default:(await import('./meals')).MealDetails}))
 
 const pages = [
   {key:'home', label:'首頁', icon:House}, {key:'history', label:'飲食紀錄', icon:Utensils},
@@ -27,8 +28,8 @@ function currentPage() {
   const key = location.hash.slice(1).split('/')[0]
   return pages.some(page => page.key === key) ? key : 'home'
 }
-type Overlay = {kind:'editor', food:Food, persisted?:boolean}|{kind:'details',food:Food}|
-  {kind:'library', initial?:Food}|{kind:'import'}
+type Overlay = {kind:'editor', food:Food, persisted?:boolean,returnMeal?:string}|{kind:'details',food:Food,returnMeal?:string}|
+  {kind:'library', initial?:Food}|{kind:'import'}|{kind:'meal',id:string}
 function App() {
   const [page,setPage] = useState(currentPage)
   const [route,setRoute] = useState(() => location.hash)
@@ -43,6 +44,7 @@ function App() {
   const [help,setHelp] = useState(false)
   const settings = useLiveQuery(() => db.userSettings.get('settings'),[]) ?? defaults
   const foods = useLiveQuery(() => db.foodEntries.toArray(),[],[])
+  const mealFoods = overlay?.kind === 'meal' ? foods.filter(food => food.mealGroup?.id === overlay.id) : []
   const pendingHealthWrite = foods.filter(food => food.exportState === states[2]).sort((a,b) => b.updatedAt.localeCompare(a.updatedAt))[0]
   const { needRefresh:[needRefresh,setNeedRefresh], offlineReady:[offlineReady,setOfflineReady], updateServiceWorker } = useRegisterSW()
   const [updating,setUpdating] = useState(false)
@@ -74,6 +76,8 @@ function App() {
   }
   const backupDue = settings.backupAt ? Date.now() - Date.parse(settings.backupAt) >= settings.backupDays * 86400000 : foods.length > 0
   const close = () => setOverlay(undefined)
+  const openMeal = (id:string) => setOverlay({kind:'meal',id})
+  const returnFromFood = (id?:string) => id && foods.some(food => food.mealGroup?.id === id) ? openMeal(id) : close()
   const add = () => setOverlay({kind:'editor',food:newFood(date,'')})
   const open = (food:Food) => setOverlay({kind:'details',food})
   const ingest = () => setOverlay({kind:'import'})
@@ -160,8 +164,8 @@ function App() {
       <div className="page-view" key={page === 'home' && nutritionPage ? route : page}>
       {page === 'home' && (nutritionPage ?
         <NutritionDetail {...{date,calendarToday,settings}} foods={foods.filter(food => food.date === date)} settingsLink={() => navigate('settings/goals')} back={backFromNutrition}/> :
-        <Dashboard {...{date,calendarToday,settings,foods,add,ingest,library,open,navigate,openNutrition}} change={setDate}/>)}
-      {page === 'history' && <History {...{date,calendarToday,foods,settings,open,add,ingest,library}} change={setDate}/>}
+        <Dashboard {...{date,calendarToday,settings,foods,add,ingest,library,open,openMeal,navigate,openNutrition}} change={setDate}/>)}
+      {page === 'history' && <History {...{date,calendarToday,foods,settings,open,openMeal,add,ingest,library}} notify={setMessage} change={setDate}/>}
       <Suspense fallback={<p role="status" className="loading-panel">載入頁面中</p>}>
         {page === 'trends' && <Trends {...{foods,settings,calendarToday}}/>}
         {page === 'health' && <Health key={route} {...{foods,settings}} notify={setMessage}/>}
@@ -170,10 +174,13 @@ function App() {
       </div>
     </main>
     <nav className="mobile-nav" aria-label="底部導覽">{nav}</nav>
-    {overlay?.kind === 'editor' && <FoodEditor key={overlay.food.id} initial={overlay.food} persisted={overlay.persisted} settings={settings} close={close} notify={setMessage} ingest={ingest}/>}
-    {overlay?.kind === 'details' && <FoodDetails food={overlay.food} settings={settings} close={close} notify={setMessage}
-      edit={() => setOverlay({kind:'editor',food:overlay.food,persisted:true})}
-      copy={() => setOverlay({kind:'editor',food:duplicateFood(overlay.food)})}
+    {overlay?.kind === 'meal' && (mealFoods.length ? <Suspense fallback={<p role="status" className="loading-panel">載入餐點中</p>}><MealDetails key={overlay.id} foods={mealFoods} settings={settings} close={close} notify={setMessage}
+      add={() => {const first = mealFoods[0];setOverlay({kind:'editor',food:{...newFood(first.date,first.meal),time:first.mealGroup!.time,mealGroup:first.mealGroup},returnMeal:overlay.id})}}
+      open={food => setOverlay({kind:'details',food,returnMeal:overlay.id})}/></Suspense> : <Modal title="餐點詳細資料" close={close}><p>找不到這份餐點。</p></Modal>)}
+    {overlay?.kind === 'editor' && <FoodEditor key={overlay.food.id} initial={overlay.food} persisted={overlay.persisted} settings={settings} close={() => returnFromFood(overlay.returnMeal)} notify={setMessage} ingest={ingest}/>}
+    {overlay?.kind === 'details' && <FoodDetails food={overlay.food} settings={settings} close={() => returnFromFood(overlay.returnMeal)} notify={setMessage}
+      edit={() => setOverlay({kind:'editor',food:overlay.food,persisted:true,returnMeal:overlay.returnMeal})}
+      copy={() => setOverlay({kind:'editor',food:duplicateFood(overlay.food),returnMeal:overlay.returnMeal})}
       favorite={() => setOverlay({kind:'library',initial:overlay.food})}/>}
     {overlay?.kind === 'library' && <FoodLibrary initial={overlay.initial} date={today()} close={close} choose={food => setOverlay({kind:'editor',food})} notify={setMessage}/>}
     {overlay?.kind === 'import' && <FoodImport settings={settings} close={close} notify={setMessage}/>}

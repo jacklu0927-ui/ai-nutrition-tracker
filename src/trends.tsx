@@ -3,18 +3,24 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { Activity, ChevronRight } from 'lucide-react'
 import { Area, Bar, Cell, ComposedChart, Line, CartesianGrid, Rectangle, ResponsiveContainer, Tooltip, XAxis, YAxis, type BarRectangleItem } from 'recharts'
 import type { CSSProperties } from 'react'
-import { activityLabels, appleKeys, nutrientColor, displayUnit, bodyKeys, bodyLabels, daysIn, fmt, keys, names, recent,
+import { activityLabels, appleKeys, nutrientColor, displayUnit, bodyKeys, bodyLabels, daysIn, fmt, fmtAmount, keys, names, recent,
   type Food, type Nutrient, type Range, type Settings,
 } from './domain'
 import {activeGoal} from "./nutrition-goals"
 import { db, selectDaily } from './db'
 import { Empty, Field, Modal, Notice, RangePicker, type RangePreset } from './ui'
 import { HealthSparkline } from './health-sparkline'
+import { bodyMeasurementIndex,type BodyKey } from './body-changes'
+import { BodyChange } from './body-change-view'
+import { trendAxis } from './trend-axis'
 
-const chartActivity = ['steps','active_energy_kcal','resting_energy_kcal'] as const
+const chartActivity = ['steps','walking_running_distance_km','flights_climbed','active_energy_kcal','resting_energy_kcal'] as const
 type Metric = Nutrient | typeof bodyKeys[number] | typeof chartActivity[number]
 type Category = 'nutrition'|'body'|'activity'
-const display = {...names,sugar:'糖（總糖）',...bodyLabels,...activityLabels}
+const display = {...names,sugar:'糖（總糖）',...bodyLabels,...activityLabels,
+  walking_running_distance_km:'步行及跑步距離',flights_climbed:'爬樓梯段數',
+  active_energy_kcal:'活動能量',resting_energy_kcal:'靜態能量',
+}
 const shortDate = (date:string) => date.slice(5).replace('-','/')
 const categories = [['nutrition','飲食營養'],['body','身體數據'],['activity','日常活動']] as const
 const bodyGroups = [
@@ -25,17 +31,14 @@ const bodyGroups = [
   {name:'身體圍度',tone:'var(--nutrient-fiber)',keys:['waist_cm','hip_cm','waist_hip_ratio']},
 ] as const
 const metricUnit = (metric:Metric) => keys.includes(metric as Nutrient) ? displayUnit(metric as Nutrient)
-  : metric === 'steps' ? '步' : display[metric].match(/（([^）]+)）$/)?.[1] ?? ''
+  : metric === 'steps' ? '步' : metric === 'walking_running_distance_km' ? 'km' : metric === 'flights_climbed' ? '段'
+    : metric === 'active_energy_kcal' || metric === 'resting_energy_kcal' ? '大卡' : display[metric].match(/（([^）]+)）$/)?.[1] ?? ''
 const metricTone = (metric:Metric) => keys.includes(metric as Nutrient) ? nutrientColor(metric as Nutrient)
   : metric === 'active_energy_kcal' ? 'var(--nutrient-calories)' : metric === 'resting_energy_kcal' ? 'var(--nutrient-fat)'
-    : bodyGroups.find(group => group.keys.some(key => key === metric))?.tone ?? 'var(--accent)'
-const trendFormats = [0,1,2].map(maximumFractionDigits => new Intl.NumberFormat('zh-TW',{maximumFractionDigits}))
+    : metric === 'walking_running_distance_km' ? 'var(--nutrient-protein)' : metric === 'flights_climbed' ? 'var(--nutrient-fiber)'
+      : bodyGroups.find(group => group.keys.some(key => key === metric))?.tone ?? 'var(--accent)'
 function displayReading(metric:Metric,value:number|null,average = false) {
-  if (value == null) return '無紀錄'
-  const integers = metric === 'calories' || metric === 'steps' || metric === 'bmr_kcal' || metric === 'active_energy_kcal' || metric === 'resting_energy_kcal'
-  const bodyPrecision = bodyKeys.some(key => key === metric) && metric !== 'bmi' && metric !== 'waist_hip_ratio'
-  const decimals = integers ? 0 : bodyPrecision || (average && keys.some(key => key === metric)) ? 1 : 2
-  return [trendFormats[decimals].format(Object.is(value,-0) ? 0 : value),metricUnit(metric)].filter(Boolean).join(' ')
+  return fmtAmount(value,metric,metricUnit(metric),average ? 'average' : undefined)
 }
 const numeric = <T extends {value:number|null},>(row:T):row is T & {value:number} => row.value != null
 function byDay<T extends {date:string}>(records:readonly T[]) {
@@ -67,6 +70,7 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
     body: await db.bodyMeasurements.toArray(), apple: await db.healthNutritionDaily.toArray(), activity: await db.healthActivityDaily.toArray(),
     marked: await db.dailyStatuses.toArray(),
   }), [])
+  const bodyComparisons = useMemo(() => bodyMeasurementIndex(rows?.body ?? []),[rows?.body])
   const metrics: readonly Metric[] = mode === 'body' ? bodyKeys : mode === 'activity' ? chartActivity : mode === 'apple' ? appleKeys : keys
   const requestedMetric = detailMetric ?? chosenMetric
   const metric = metrics.includes(requestedMetric) ? requestedMetric : metrics[0]
@@ -76,8 +80,7 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
     let days: string[]
     try { days = daysIn(range) } catch { return null }
     const completedDates = new Set(rows?.marked.filter(row => row.completed).map(row => row.date))
-    const meals = byDay(foods), apple = byDay(rows?.apple ?? []), bodies = byDay(rows?.body ?? []), activity = byDay(rows?.activity ?? [])
-    for (const day of bodies.values()) day.sort((a,b) => (b.time ?? '').localeCompare(a.time ?? ''))
+    const meals = byDay(foods), apple = byDay(rows?.apple ?? []), bodies = byDay(bodyComparisons.rows), activity = byDay(rows?.activity ?? [])
     return new Map(metrics.map(metric => [metric,days.map(date => {
       let value: number | null = null
       let detail = ''
@@ -98,27 +101,30 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
         if (row?.completeness === 'unknown') quality = '資料完整性未確認'
       }
       if (mode === 'body') {
-        const key = metric as typeof bodyKeys[number]
-        const row = bodies.get(date)?.find(row => row[key] != null)
-        value = row?.[key] ?? null
-        detail = row?.source ?? ''
+        const key = metric as BodyKey
+        const reading = bodies.get(date)?.map(row => bodyComparisons.forRow(row,key)).find(reading => reading != null)
+        value = reading?.value ?? null
+        detail = reading?.row.source ?? ''
       }
       if (mode === 'activity') {
         const key = metric as typeof chartActivity[number]
         const row = selectDaily(activity.get(date) ?? [],[key],date,source)[key]
         value = row?.[key] ?? null
         detail = row?.source ?? ''
+        quality = row?.completeness === 'partial' ? '部分紀錄'
+          : row?.completeness === 'unknown' ? '完整性未知' : row ? '完整' : '尚無紀錄'
       }
       return {date, value, detail, quality, goal:category === 'nutrition' ? activeGoal(settings,metric as Nutrient,date,calendarToday) : null}
     })]))
-  }, [range,mode,metrics,completed,rows,foods,source,category,settings,calendarToday])
+  }, [range,mode,metrics,completed,rows,bodyComparisons,foods,source,category,settings,calendarToday])
   const data = series?.get(metric)
   const valid = data?.filter(numeric) ?? []
   const values = valid.map(row => row.value)
   const sum = values.reduce((a,b) => a+b,0)
-  const stats = values.length ? [
-    [mode === 'body' ? '期間平均' : '每日平均', sum / values.length], ['最高值', Math.max(...values)], ['最低值', Math.min(...values)],
-    ...(mode === 'body' ? [] : [['期間累計',sum]] as const),
+  const stats = values.length || (mode === 'activity' && data) ? [
+    [mode === 'body' ? '期間平均' : '每日平均', values.length ? sum / values.length : null],
+    ['最高值', values.length ? Math.max(...values) : null], ['最低值', values.length ? Math.min(...values) : null],
+    ...(mode === 'body' ? [] : [['期間累計',values.length ? sum : null]] as const),
   ] as const : []
   const hasIncomplete = data?.some(row => row.quality)
   const adoptedSources = [...new Set(data?.filter(row => row.value != null && row.detail).map(row => row.detail))]
@@ -126,9 +132,11 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
   function changeCategory(value:Category) {
     setCategory(value);setSource('');setMetric(value === 'body' ? 'weight_kg' : value === 'activity' ? 'steps' : 'calories')
   }
-  const latest = valid.at(-1)
+  const latest = mode === 'body' && data ? bodyComparisons.latest(metric as BodyKey,range.end,range.start) : undefined
   const hasGoal = data?.some(row => row.goal != null)
-  const barMetric = metric === 'steps' || metric === 'calories'
+  const chartValues = [...values,...(data?.flatMap(row => row.goal == null ? [] : [row.goal]) ?? [])]
+  const axis = values.length ? trendAxis(mode === 'body' ? Math.min(...chartValues) : 0,Math.max(...chartValues),metric) : undefined
+  const barMetric = mode === 'activity' || metric === 'calories'
   const dates = <RangePicker range={range} change={detailMetric ? setDetailCustom : setCustomRange} selection={{preset:activePreset,today:calendarToday,change:next => {
     const changeCustom = detailMetric ? setDetailCustom : setCustomRange
     const changePreset = detailMetric ? setDetailPreset : setPreset
@@ -149,26 +157,25 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
       setDetailCustom(customRange)
       setDetailMetric(key)
     }}>
-      <span><strong>{display[key]}</strong><small>{average == null ? '尚無有效紀錄' : (mode === 'body' ? '期間平均 ' : '每日平均 ') + displayReading(key,average,true)}</small></span>
+      <span><strong>{display[key]}</strong><small>{(mode === 'body' ? '期間平均 ' : '每日平均 ') + displayReading(key,average,true)}</small></span>
       <HealthSparkline points={points.slice(-30)}/><ChevronRight size={17}/>
     </button>
   })
   const analysis = <section className="panel stack trend-analysis" style={{'--metric-tone':metricColor,borderTopColor:metricColor} as CSSProperties}>
         <h2>{display[metric]}</h2>
         {adoptedSources.length > 0 && <small className="muted">採用來源 {adoptedSources.join('、')}</small>}
-        {mode === 'body' && latest && <div className="trend-latest"><small>最近有效測量 · {latest.date}</small><strong>{reading(latest.value)}</strong>
-          {valid.length > 1 ? <small>期間變化 {latest.value > valid[0].value ? '+' : ''}{reading(latest.value - valid[0].value)}</small> : <small>只有一筆測量，資料不足以比較變化。</small>}
+        {latest && <div className="trend-latest"><small>最近有效測量 · {latest.row.date}</small><strong>{reading(latest.value)}</strong>
+          <BodyChange metric={metric as BodyKey} delta={latest.delta}/>
         </div>}
-        {mode === 'body' && values.length > 0 && <small className="muted">同一天有多筆時，採用此項目當天最新的有效測量。</small>}
-        {hasIncomplete && <Notice>{values.length > 0 ? '統計依已知數值計算。部分日期的營養資料不完整或完整性未確認，請查看逐日明細。' : '此項營養資料在所選範圍內未填。'}</Notice>}
+        {(mode === 'apple' || mode === 'local') && hasIncomplete && <Notice>{values.length > 0 ? '部分日期的營養資料不完整或完整性未確認。' : '此項營養資料在所選範圍內未填。'}</Notice>}
         {stats.length > 0 && <div className="trend-stat-grid">{stats.map(([label,value],index) => <div key={label} className="trend-stat" data-primary={index === 0}><small>{label}</small><strong>{reading(value,index === 0)}</strong></div>)}
-          <div className="trend-stat"><small>有效天數</small><strong>統計 {values.length} 天</strong></div></div>}
-        {data && values.length === 0 && <small className="muted">統計 0 天</small>}
+          <div className="trend-stat"><small>有效天數</small><strong>{values.length ? '統計 ' + fmt(values.length,'count') + ' 天' : '—'}</strong></div></div>}
+        {data && values.length === 0 && mode !== 'activity' && <small className="muted">統計 0 天</small>}
         {!data ? <Notice>請選擇有效日期，範圍上限為 3,660 天。</Notice> : values.length ? <>
           <div className="chart-frame" aria-label="趨勢圖表">
             <ResponsiveContainer width="100%" height="100%"><ComposedChart data={data} margin={{top:12,right:15,bottom:4,left:-14}}>
               <defs><linearGradient id="chart-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={metricColor} stopOpacity={0.35}/><stop offset="100%" stopColor={metricColor} stopOpacity={0.02}/></linearGradient></defs>
-              <CartesianGrid vertical={false} stroke="var(--line)"/><XAxis dataKey="date" tickFormatter={shortDate} minTickGap={data.length > 30 ? 38 : 24} height={24} tick={{fill:'var(--muted)',fontSize:11}}/><YAxis tickFormatter={value => fmt(Number(value))} tick={{fill:'var(--muted)',fontSize:11}} domain={[mode === 'body' ? 'auto' : 0,'auto']}/>
+              <CartesianGrid vertical={false} stroke="var(--line)"/><XAxis dataKey="date" tickFormatter={shortDate} minTickGap={data.length > 30 ? 38 : 24} height={24} tick={{fill:'var(--muted)',fontSize:11}}/><YAxis ticks={axis?.ticks} tickFormatter={value => fmt(value,metric)} tick={{fill:'var(--muted)',fontSize:11}} domain={axis?.domain ?? [mode === 'body' ? 'auto' : 0,'auto']}/>
               <Tooltip trigger="click" filterNull={false} content={({active,payload}) => {
                 const row = payload?.[0]?.payload as typeof data[number] | undefined
                 if (!active || !row) return null
@@ -193,10 +200,11 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
           <details key={(detailMetric ?? 'main') + range.start + range.end} open={detailMetric && data.length <= 7 ? true : undefined}><summary>查看逐日數值</summary>
             <div className="table-wrap"><table><thead><tr><th>日期</th><th>數值</th>{hasGoal && <th>當日目標</th>}<th>來源與完整性</th></tr></thead><tbody>{(mode === 'body' ? valid : data).map(r => <tr key={r.date}><td>{r.date}</td><td>{reading(r.value)}</td>{hasGoal && <td>{r.goal == null ? '—' : reading(r.goal)}</td>}<td>{[r.detail,r.quality].filter(Boolean).join(' · ') || '—'}</td></tr>)}</tbody></table></div>
           </details>
-        </> : <Empty icon={<Activity size={23}/>} title="此期間沒有可繪製的資料">記錄或匯入數據後，這裡會顯示趨勢。</Empty>}
+        </> : mode === 'activity' ? <Empty icon={<Activity size={23}/>} title="尚無紀錄"/>
+          : <Empty icon={<Activity size={23}/>} title="此期間沒有可繪製的資料">記錄或匯入數據後，這裡會顯示趨勢。</Empty>}
       </section>
   return <div className="analysis-page stack">
-    <header className="analysis-heading"><h1>趨勢分析</h1><p>依日期比較攝取、測量與活動。</p>
+    <header className="analysis-heading"><h1>趨勢分析</h1>
       {!detailMetric && dateLabel}
     </header>
       <section className="stack trend-controls">{!detailMetric && dates}
@@ -215,13 +223,12 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
         action={<button className="button" onClick={() => {setMetric(detailMetric);setDetailMetric(undefined)}}>設為主圖</button>}>
         <div className="stack metric-detail"><header><h1>{display[metric]}趨勢</h1>{dateLabel}</header><div className="trend-controls">{dates}</div>{analysis}</div>
       </Modal> : analysis}
-      {mode === 'activity' && <details className="panel analysis-note"><summary>活動數據說明</summary><p>未全天佩戴 Apple Watch 時，紀錄可能不完整。活動能量與靜態能量分開呈現，僅供參考。</p></details>}
       <section className="stack trend-metrics"><h2>{mode === 'body' ? '其他身體指標' : mode === 'activity' ? '其他活動指標' : '其他營養指標'}</h2>
         {mode === 'body' ? bodyGroups.map(group => {
           const items = group.keys.filter(key => available.includes(key))
           return items.length > 0 && <section className="stack trend-body-group" key={group.name}><h3>{group.name}</h3>{metricRows(items)}</section>
         }) : metricRows(available)}
-        {unavailable.length > 0 && <details className="panel trend-unavailable"><summary>尚無有效紀錄的指標（{unavailable.length}）</summary>
+        {unavailable.length > 0 && <details className="panel trend-unavailable"><summary>尚無有效紀錄的指標（{fmt(unavailable.length,'count')}）</summary>
           <div className="stack">{mode === 'body' ? bodyGroups.map(group => {
             const items = group.keys.filter(key => unavailable.includes(key))
             return items.length > 0 && <section className="stack trend-body-group" key={group.name}><h3>{group.name}</h3>{metricRows(items)}</section>

@@ -56,12 +56,17 @@ export function daysIn(range: Range, max = 3660) {
   return days
 }
 export function recent(days: number, end = today()): Range { return { start: shift(end, 1 - days), end } }
+export const mealGroupSchema = z.object({id:nid,name:label,time:validTime.nullable()})
+export type MealGroup = z.infer<typeof mealGroupSchema>
+export const mealPlacementSchema = mealGroupSchema.extend({date:validDate,meal:z.string().trim().max(160)})
+export type MealPlacement = z.infer<typeof mealPlacementSchema>
 export const foodSchema = nutrition.extend({
   id: nid, date: validDate, time: validTime.nullable(), meal: z.string().trim().max(160).nullish().transform(value => value ?? ''), food: label,
   quantity: z.number().positive().nullable(), unit: text, photoId: nid.nullable(),
   advice: text, notes: text, estimated: z.boolean(), source: label,
   createdAt: stamp, updatedAt: stamp, exportState: z.enum(states), exportedBefore: z.boolean().default(false), exportConfirmedAt: stamp.optional(),
   externalId: nid.nullable().default(null),
+  mealGroup: mealGroupSchema.optional(),
 })
 export type Food = z.infer<typeof foodSchema>
 export function newFood(date = today(), meal = '午餐'): Food {
@@ -88,6 +93,16 @@ export function parseFood(raw: string, fallbackDate = today()): Food[] {
     if (error instanceof Error && error.message === 'JSON 格式無法解析') throw Error('JSON 語法錯誤，請檢查引號、逗號與括號，或重新複製完整的 JSON。')
     throw error
   }
+  let group:MealPlacement|undefined
+  if (json && typeof json === 'object' && 'type' in json && json.type === 'meal') {
+    const envelope = mealPlacementSchema.omit({id:true}).extend({
+      schema_version:z.literal(1).optional(),foods:z.array(z.record(z.string(),z.unknown())).min(1).max(2000),
+    }).safeParse(json)
+    if (!envelope.success) throw Error('餐點格式錯誤，請確認餐點名稱、日期（YYYY-MM-DD）、時間（HH:mm 或 null）、餐別及 foods 食物明細。')
+    const {foods,date,meal,time,name} = envelope.data
+    group = {id:id(),name,date,meal,time}
+    json = foods.map(food => ({time,...food,date:food.date ?? date,meal:food.meal ?? meal}))
+  }
   const rows = Array.isArray(json) ? json : [json]
   if (!rows.length || rows.length > 2000 || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row))) {
     throw Error('不支援的資料格式。請提供一筆飲食物件或含 1 至 2,000 筆飲食物件的陣列。')
@@ -108,7 +123,7 @@ export function parseFood(raw: string, fallbackDate = today()): Food[] {
     })
     throw Error(messages.join(' '))
   }
-  return input.data.map(item => {
+  const foods = input.data.map(item => {
     let date = fallbackDate
     let time: string | null = null
     if (item.date?.includes('T')) {
@@ -121,8 +136,12 @@ export function parseFood(raw: string, fallbackDate = today()): Food[] {
     return foodSchema.parse({ ...newFood(date, ''), ...nutrition.parse(item), externalId: item.id ?? null,
       food: item.food ?? item.name, meal: item.meal, time: item.time === undefined ? time : item.time,
       quantity: item.quantity ?? null, unit: item.unit ?? '', source, estimated: item.estimated ?? (source === 'AI 估算' || source.includes('估算')),
-      notes: item.notes ?? '', advice: item.advice ?? '' })
+      notes: item.notes ?? '', advice: item.advice ?? '', mealGroup:group && mealGroupSchema.parse(group) })
   })
+  if (group && foods.some(food => food.date !== group.date || food.meal !== group.meal)) {
+    throw Error('同一份餐點的食物必須屬於相同日期和餐別。')
+  }
+  return foods
 }
 export function fingerprint(food: Food) {
   return JSON.stringify([food.date, food.time, food.food.normalize('NFKC').trim().toLowerCase(), food.meal, food.quantity, food.unit.normalize('NFKC').trim().toLowerCase(), keys.map(k => food[k])])
@@ -146,7 +165,35 @@ export function applePayload(food: Food, sampleTime = food.time) {
   return { date: food.date + 'T' + time.data + ':00+08:00', food: food.food, ...Object.fromEntries(appleKeys.map(key => [key, food[key] ?? null])) }
 }
 export const shortcut = (name: string) => 'shortcuts://run-shortcut?name=' + encodeURIComponent(name)
-export const fmt = (v: number | null | undefined) => v == null ? '未取得' : new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 }).format(v)
+type DisplayMetric = Nutrient | keyof typeof bodyLabels | typeof activityMetricKeys[number] | 'tdee' | 'percent' | 'count'
+const integerDisplay = new Set<DisplayMetric>(['calories','sodium','bmr_kcal','tdee','steps','active_energy_kcal','resting_energy_kcal','flights_climbed','percent','count'])
+const oneDecimalDisplay = new Set<DisplayMetric>(['weight_kg','body_fat_percent','bmi','muscle_mass_kg','skeletal_muscle_kg','lean_mass_kg','fat_mass_kg','water_percent'])
+const upToOneDisplay = new Set<DisplayMetric>([...keys,'height_cm','waist_cm','hip_cm','visceral_fat_level'])
+const displayFormats = [[0,0],[0,1],[0,2],[1,1],[2,2]].map(([minimumFractionDigits,maximumFractionDigits]) =>
+  ({format:new Intl.NumberFormat('zh-TW',{minimumFractionDigits,maximumFractionDigits}),threshold:10 ** -maximumFractionDigits}))
+
+function numberDisplay(metric?:DisplayMetric,statistic?:'average') {
+  const precision = metric === 'flights_climbed' && statistic === 'average' ? 1
+    : metric && integerDisplay.has(metric) ? 0
+    : metric && oneDecimalDisplay.has(metric) ? 3
+    : metric === 'waist_hip_ratio' || metric === 'walking_running_distance_km' ? 4
+    : metric && upToOneDisplay.has(metric) ? 1 : 2
+  return displayFormats[precision]
+}
+
+export const displayIncrement = (metric?:DisplayMetric) => numberDisplay(metric).threshold
+
+export function fmt(value:number | null | undefined, metric?:DisplayMetric, statistic?:'average') {
+  if (value == null || !Number.isFinite(value)) return '—'
+  const {format,threshold} = numberDisplay(metric,statistic)
+  if (value !== 0 && Math.abs(value) < threshold / 2) return (value < 0 ? '>' : '<') + format.format(value < 0 ? -threshold : threshold)
+  return format.format(value === 0 ? 0 : value)
+}
+
+export function fmtAmount(value:number | null | undefined, metric:DisplayMetric, unit:string, statistic?:'average') {
+  const reading = fmt(value,metric,statistic)
+  return reading === '—' || !unit ? reading : reading + ' ' + unit
+}
 export const num = (s: string): number | null => s === '' ? null : Number(s)
 export const factors = [1.2, 1.375, 1.55, 1.725, 1.9] as const
 export function energy(age: number | null, sex: string, height: number | null, weight: number | null, factor: number) {
@@ -186,6 +233,7 @@ export const activityLabels = {
 }
 export const bodyKeys = Object.keys(bodyLabels) as (keyof typeof bodyLabels)[]
 export const activityKeys = Object.keys(activityLabels) as (keyof typeof activityLabels)[]
+export const activityMetricKeys = [...activityKeys,'flights_climbed'] as const
 function fields<K extends string>(keys: K[]) {
   return Object.fromEntries(keys.map(key => [key, nullableNumber()])) as Record<K, ReturnType<typeof nullableNumber>>
 }
@@ -194,7 +242,15 @@ const daily = z.object({
   method: z.enum(['daily_total', 'selected_source', 'estimate']).default('estimate'),
 })
 export const nutritionRow = daily.extend(nutrition.omit({trans_fat:true}).shape)
-export const activityRow = daily.extend(fields(activityKeys))
+export const activityRow = daily.extend(fields([...activityMetricKeys]))
+const dailyActivityCoverage = ['steps','active_energy_kcal','resting_energy_kcal','walking_running_distance_km','flights_climbed'] as const
+
+function activityCompleteness(row:z.infer<typeof activityRow>, cutoff:string) {
+  if (activityMetricKeys.every(key => row[key] == null)) return 'no_data'
+  if (row.date >= cutoff || dailyActivityCoverage.some(key => row[key] == null)) return 'partial'
+  return row.completeness
+}
+
 export const bodyInput = z.object({
   date: validDate, time: validTime.nullish(), source: label.default('Apple 健康'), sample_id: nid.nullish(),
 }).extend(fields(bodyKeys))
@@ -250,33 +306,53 @@ const healthAliases: Record<string, string[]> = {
   height_cm: ['height','身高','身高cm'],
   lean_mass_kg: ['leanMass','leanBodyMass','leanBodyMassKg','去脂體重','去脂體重kg'],
 }
+const healthNutrientAliases = Object.fromEntries(appleKeys.map(key => [key,[key + '_' + unitOf(key),names[key],names[key] + unitOf(key),names[key] + displayUnit(key), ...(key === 'fat' ? ['總脂肪'] : key === 'sugar' ? ['總糖'] : [])]]))
+const healthMeasurementAliases = Object.fromEntries(Object.entries({...bodyLabels,...activityLabels}).map(([key,label]) => [key,[label,label.split('（')[0]]]))
+const healthFieldKeys = (field:string, aliases:Record<string,string[]>) =>
+  new Set([field,...(aliases[field] ?? []),...(healthAliases[field] ?? [])].map(healthKey))
+const unsupportedHealthFields = new Map<string,string>(
+  ([[appleKeys,healthNutrientAliases],[[...activityMetricKeys,...bodyKeys],healthMeasurementAliases]] as const)
+    .flatMap(([fields,aliases]) => fields.flatMap(field =>
+      [...healthFieldKeys(field,aliases)].map(alias => [alias,field] as const))),
+)
+// Unsupported items describe shortcut fields, so keep the wire unit suffix.
+unsupportedHealthFields.set(healthKey('saturated_fat_g'),'saturated_fat_g')
+
+function correctedHealthName(original:string, canonical:string, corrections?:string[]) {
+  if (original !== canonical) corrections?.push(original + ' → ' + canonical)
+  return canonical
+}
+
 function healthObject(input: unknown, fields: readonly string[], aliases: Record<string, string[]> = {}, details?:string[]) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return input
   const original = input as Record<string, unknown>
   const entries = Object.entries(original)
   return Object.fromEntries(fields.flatMap(field => {
-    const matches = new Set([field,...(aliases[field] ?? []),...(healthAliases[field] ?? [])].map(healthKey))
+    const matches = healthFieldKeys(field,aliases)
     const candidates = entries.filter(([key]) => matches.has(healthKey(key)))
     if (!candidates.length) return []
-    const [key,val] = candidates.find(([key]) => key === field) ?? candidates[0]
+    const [,val] = candidates.find(([key]) => key === field) ?? candidates[0]
     if (candidates.some(([,other]) => JSON.stringify(val) !== JSON.stringify(other))) {
       throw Error('欄位衝突：' + candidates.map(([name]) => name).join('、'))
     }
-    if (key !== field) details?.push(key + ' → ' + field)
+    for (const [name] of candidates) correctedHealthName(name,field,details)
     return [[field,val]]
   }))
 }
 export function previewHealthImport(raw: string) {
   const details: string[] = []
   const input = healthObject(readJson(raw), Object.keys(healthSchema.shape),{},details) as Record<string, unknown> | null
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return {batch:healthSchema.parse(input), skipped:[],corrections:details}
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {batch:healthSchema.parse(input), skipped:[],skippedRows:0,corrections:details}
+  const type = input.type === 'applehealthimport' ? correctedHealthName(input.type,'apple_health_import',details) : input.type
+  const unsupported = Array.isArray(input.unsupported) ? input.unsupported.map(item =>
+    typeof item === 'string' ? correctedHealthName(item,unsupportedHealthFields.get(healthKey(item)) ?? item,details) : item,
+  ) : input.unsupported
   const range = rangeSchema.parse(healthObject(input.range,['start','end'],{start:['startDate'],end:['endDate']}))
   const skipped: string[] = []
+  let skippedRows = 0
   const corrections = details
-  const nutrients = Object.fromEntries(appleKeys.map(key => [key,[key + '_' + unitOf(key),names[key],names[key] + unitOf(key),names[key] + displayUnit(key), ...(key === 'fat' ? ['總脂肪'] : key === 'sugar' ? ['總糖'] : [])]]))
-  const measurements = Object.fromEntries(Object.entries({...bodyLabels,...activityLabels}).map(([key,label]) => [key,[label,label.split('（')[0]]]))
   const schemas = {nutrition_daily:nutritionRow, activity_daily:activityRow, body_measurements:bodyInput, samples:sampleSchema}
-  const result: Record<string, unknown> = {...input,range,type:input.type === 'applehealthimport' ? 'apple_health_import' : input.type,unsupported:Array.isArray(input.unsupported) ? input.unsupported.map(item => typeof item === 'string' ? bodyKeys.find(k => healthKey(k) === healthKey(item)) ?? item : item) : input.unsupported}
+  const result: Record<string, unknown> = {...input,range,type,unsupported}
   for (const key of Object.keys(schemas) as (keyof typeof schemas)[]) {
     const rows = input[key]
     if (rows == null) { result[key] = []; continue }
@@ -287,7 +363,7 @@ export function previewHealthImport(raw: string) {
     const accepted = rows.flatMap((row,index) => {
       let candidate: unknown
       try {
-        candidate = healthObject(row,Object.keys(schema.shape),key === 'nutrition_daily' ? nutrients : measurements,corrections)
+        candidate = healthObject(row,Object.keys(schema.shape),key === 'nutrition_daily' ? healthNutrientAliases : healthMeasurementAliases,corrections)
       } catch (error) {
         skipped.push(key + ' 第 ' + (index + 1) + ' 筆：' + errorText(error))
         return []
@@ -299,7 +375,7 @@ export function previewHealthImport(raw: string) {
         return []
       }
       if (candidate && typeof candidate === 'object' && !Array.isArray(candidate) && key !== 'samples') {
-        const fields = key === 'nutrition_daily' ? keys : key === 'activity_daily' ? activityKeys : bodyKeys
+        const fields = key === 'nutrition_daily' ? keys : key === 'activity_daily' ? activityMetricKeys : bodyKeys
         const data = candidate as Record<string,unknown>
         const invalid = fields.filter(field => Object.hasOwn(data,field) && !value.safeParse(data[field]).success)
         if (invalid.length) {
@@ -317,7 +393,7 @@ export function previewHealthImport(raw: string) {
     const readings = new Map<string, {value:number; rows:Set<number>; conflict:boolean}>()
     const conflicting = new Set<number>()
     if (key === 'activity_daily' || key === 'nutrition_daily') {
-      const metrics = key === 'activity_daily' ? activityKeys : appleKeys
+      const metrics = key === 'activity_daily' ? activityMetricKeys : appleKeys
       for (const {data,index} of accepted) for (const metric of metrics) {
         const reading = (data as Record<string,unknown>)[metric]
         if (typeof reading !== 'number') continue
@@ -334,8 +410,19 @@ export function previewHealthImport(raw: string) {
       }
     }
     result[key] = accepted.filter(row => !conflicting.has(row.index)).map(row => row.data)
+    skippedRows += rows.length - (result[key] as unknown[]).length
   }
-  return {batch:healthSchema.parse(result),skipped,corrections:[...new Set(corrections)]}
+  const batch = healthSchema.parse(result)
+  const exportedDate = localParts(new Date(batch.exported_at)).date
+  const currentDate = today()
+  const cutoff = exportedDate < currentDate ? exportedDate : currentDate
+  batch.activity_daily = batch.activity_daily.flatMap(row => {
+    const completeness = activityCompleteness(row,cutoff)
+    if (completeness !== 'no_data') return [{...row,completeness}]
+    skippedRows++
+    return []
+  })
+  return {batch,skipped,skippedRows,corrections:[...new Set(corrections)]}
 }
 export const parseHealth = (raw: string) => {
   const result = previewHealthImport(raw)
@@ -349,7 +436,7 @@ export function filterRestingEnergy(batch: HealthImport, include: boolean): Heal
   return {
     ...batch,
     activity_daily: batch.activity_daily
-      .filter(row => row.resting_energy_kcal == null || activityKeys.some(key => key !== 'resting_energy_kcal' && row[key] != null))
+      .filter(row => row.resting_energy_kcal == null || activityMetricKeys.some(key => key !== 'resting_energy_kcal' && row[key] != null))
       .map(row => ({...row,resting_energy_kcal:null})),
     samples: batch.samples.filter(row => !aliases.includes(healthKey(row.metric))),
   }

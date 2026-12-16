@@ -112,3 +112,7 @@
 @media(prefers-reduced-motion:reduce) {
   .dialog.food-page[open]:not([data-closing]) {animation:none}
 }
+.meal-member + .meal-member {border-top:1px solid var(--line);padding-top:var(--space-3)}
+.meal-detail .meal-member > .button {justify-self:start;align-self:start}
+.meal-detail .meal-member p {overflow-wrap:anywhere}
+.meal-summary-row .food-meta small {white-space:normal}

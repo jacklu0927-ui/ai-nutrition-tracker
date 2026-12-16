@@ -87,3 +87,17 @@
   .trend-controls .range-picker > .form-grid,.health-dates {grid-template-columns:minmax(0,1fr)}
   .health-weight .health-sparkline {width:68px}
 }
+.body-change {display:inline-flex;align-items:center;gap:3px;max-width:100%;font-size:.76rem;font-weight:650;font-variant-numeric:tabular-nums;color:var(--muted)}
+.body-change svg {flex:none}
+.body-change[data-tone="red"] {color:color-mix(in srgb,var(--alert) 45%,var(--text))}
+.body-change[data-tone="green"] {color:var(--accent-strong)}
+[data-palette="dark"] .body-change[data-tone="red"] {color:color-mix(in srgb,var(--alert) 76%,var(--text));font-weight:740}
+[data-palette="dark"] .body-change[data-tone="green"] {color:color-mix(in srgb,var(--accent-strong) 76%,var(--text));font-weight:740}
+.body-measurement-sources {display:grid;gap:2px;font-size:.79rem;overflow-wrap:anywhere}
+.body-measurement-sources p {margin:0}
+.health-body-composition .body-metric {padding-block:var(--space-2)}
+.health-body-composition .health-weight {padding-block:var(--space-3)}
+.health-extra-metrics .body-change {display:flex;justify-content:flex-end;margin-top:2px}
+.health-tile .body-change {font-size:.76rem}
+.health-tile .body-change[data-tone="neutral"] {color:var(--tinted-muted)}
+.history-related-readings {display:flex;flex-wrap:wrap;gap:2px var(--space-2)}

@@ -1,5 +1,33 @@
 import { describe, expect, it } from 'vitest'
-import { applePayload, daysIn, duplicate, energy, localParts, newFood, parseFood, parseHealth, scale, shift, total } from '../src/domain'
+import { applePayload, daysIn, duplicate, energy, fmt, fmtAmount, localParts, newFood, parseFood, parseHealth, scale, shift, total } from '../src/domain'
+
+it('formats readings by metric without changing the precision of totals or averages', () => {
+  expect(fmtAmount(79.40000000000001,'weight_kg','公斤')).toBe('79.4 公斤')
+  expect(fmt(79,'weight_kg')).toBe('79.0')
+  expect(fmt(22.04,'bmi')).toBe('22.0')
+  expect(fmtAmount(4.116580375879566,'walking_running_distance_km','km')).toBe('4.12 km')
+  expect(fmt(4.1,'walking_running_distance_km')).toBe('4.10')
+  expect(fmt(0.8,'waist_hip_ratio')).toBe('0.80')
+  expect(fmtAmount(191.2730000000001,'active_energy_kcal','大卡')).toBe('191 大卡')
+  expect(fmtAmount(1528.446000000001,'resting_energy_kcal','大卡')).toBe('1,528 大卡')
+  expect(fmt(38,'protein')).toBe('38')
+  expect(fmt(38.45,'protein')).toBe('38.5')
+  expect(fmt(170,'height_cm')).toBe('170')
+  expect(fmt(1820.51,'tdee')).toBe('1,821')
+  expect(fmt(1500.5,'sodium')).toBe('1,501')
+  expect(fmt(1234.56,'flights_climbed')).toBe('1,235')
+  expect(fmt(3.25,'flights_climbed','average')).toBe('3.3')
+  expect(fmt(1234.56,'steps','average')).toBe('1,235')
+  expect(fmt(0,'walking_running_distance_km')).toBe('0.00')
+  expect(fmt(0.004,'walking_running_distance_km')).toBe('<0.01')
+  expect(fmt(-0.04,'protein')).toBe('>-0.1')
+  expect(fmt(0.4,'percent')).toBe('<1')
+  expect(fmt(0,'calories')).toBe('0')
+  for (const missing of [null,undefined,NaN,Infinity]) expect(fmtAmount(missing,'weight_kg','公斤')).toBe('—')
+  const nutrients = total([{...newFood(),calories:1234.26},{...newFood(),calories:0.26}])
+  expect(fmt(nutrients.calories,'calories')).toBe('1,235')
+  expect(fmt((190.6 + 191.6) / 2,'active_energy_kcal','average')).toBe('191')
+})
 import { csv } from '../src/files'
 
 describe('台灣日期和營養格式', () => {
@@ -108,6 +136,90 @@ it('phase two preserves legacy trans fat null and detects conflicting Health ali
   expect(conflict.skipped[0]).toContain('欄位衝突')
   expect(conflict.batch.nutrition_daily).toHaveLength(0)
   expect(conflict.batch.body_measurements).toHaveLength(1)
+})
+
+it('normalizes known underscore omissions in shortcut rows and unsupported metrics', async () => {
+  const {previewHealthImport} = await import('../src/domain')
+  const date = '2026-12-14', source = '測試捷徑', exported_at = date + 'T12:00:00+08:00'
+  const header = {schema_version:1,type:'applehealthimport',timezone:'Asia/Taipei',exported_at,range:{start:date,end:date}}
+  const bodyAliases = [
+    ['bodyfatpercent','body_fat_percent',23.4],['leanmasskg','lean_mass_kg',54],
+    ['fatmasskg','fat_mass_kg',null],['musclemasskg','muscle_mass_kg',36.5],
+    ['skeletalmusclekg','skeletal_muscle_kg',29],['waterpercent','water_percent',55.2],
+    ['visceralfatlevel','visceral_fat_level',4],['bmrkcal','bmr_kcal',1450],
+    ['hipcm','hip_cm',90],['waisthipratio','waist_hip_ratio',0.81],['waisthip_ratio','waist_hip_ratio',0.81],
+  ] as const
+  const wire = {
+    ...header,
+    nutrition_daily:[{date,source,saturatedfatg:0,saturated_fat_g:0}],
+    activity_daily:[{date,source,walkingrunningdistance_km:3.25,walking_running_distance_km:3.25,unknownmetric:17}],
+    body_measurements:[{date,source,...Object.fromEntries(bodyAliases.map(([alias,,value]) => [alias,value])),waist_hip_ratio:0.81}],
+    unsupported:['saturatedfatg','walkingrunningdistance_km',...bodyAliases.map(([alias]) => alias),'unknownmetric'],
+  }
+  const {batch,skipped,corrections} = previewHealthImport(JSON.stringify(wire))
+  expect(skipped).toEqual([])
+  expect(batch).toMatchObject({...header,type:'apple_health_import'})
+  expect(batch.nutrition_daily[0]).toMatchObject({date,source,saturated_fat:0})
+  expect(batch.activity_daily[0]).toMatchObject({date,source,walking_running_distance_km:3.25})
+  expect(batch.activity_daily[0]).not.toHaveProperty('unknownmetric')
+  expect(batch.body_measurements[0]).toMatchObject({date,source,...Object.fromEntries(bodyAliases.map(([,canonical,value]) => [canonical,value]))})
+  expect(batch.unsupported).toEqual(['saturated_fat_g','walking_running_distance_km',...bodyAliases.map(([,canonical]) => canonical),'unknownmetric'])
+  expect(corrections).toContain('applehealthimport → apple_health_import')
+
+  const conflicts = previewHealthImport(JSON.stringify({
+    ...wire,
+    nutrition_daily:[{date,source,saturatedfatg:1,saturated_fat_g:0}],
+    activity_daily:[{date,source,walkingrunningdistance_km:0,walking_running_distance_km:null}],
+    body_measurements:[{date,source,waisthipratio:0.7,waist_hip_ratio:0.8},{date,source,hipcm:90}],
+  }))
+  expect(conflicts.skipped).toHaveLength(3)
+  expect(conflicts.skipped.every(message => message.includes('欄位衝突'))).toBe(true)
+  expect(conflicts.batch.nutrition_daily).toEqual([])
+  expect(conflicts.batch.activity_daily).toEqual([])
+  expect(conflicts.batch.body_measurements).toMatchObject([{date,source,hip_cm:90}])
+  expect(() => previewHealthImport(JSON.stringify({...wire,type:'applehealthimports'}))).toThrow()
+})
+
+it('validates distance and flight counts without guessing values or dropping flights when resting energy is excluded', async () => {
+  const {previewHealthImport,filterRestingEnergy} = await import('../src/domain')
+  const date = '2026-12-16'
+  const raw = JSON.stringify({
+    schema_version:1,type:'apple_health_import',timezone:'Asia/Taipei',exported_at:date + 'T20:00:00+08:00',
+    range:{start:date,end:date},
+    activity_daily:[
+      {date,source:'步數來源',steps:6200,walking_running_distance_km:-1,flights_climbed:'overflow'},
+      {date,source:'樓梯來源',resting_kcal:1530,flights_climbed:0},
+    ],
+  }).replace('"overflow"','1e400')
+  const {batch,skipped} = previewHealthImport(raw)
+  expect(skipped).toEqual([expect.stringContaining('walking_running_distance_km、flights_climbed')])
+  expect(batch.activity_daily[0]).toMatchObject({steps:6200,walking_running_distance_km:null,flights_climbed:null})
+  expect(filterRestingEnergy(batch,false).activity_daily[1]).toMatchObject({source:'樓梯來源',resting_energy_kcal:null,flights_climbed:0})
+})
+
+it('classifies activity completeness by Taipei export day, metric coverage, and explicit source status', async () => {
+  const {previewHealthImport,filterRestingEnergy} = await import('../src/domain')
+  const date = '2026-11-30'
+  const all = {date,steps:0,active_kcal:0,resting_kcal:0,walkingrunningdistance_km:0,flights_climbed:0}
+  const preview = (exported_at:string) => previewHealthImport(JSON.stringify({
+    schema_version:1,type:'apple_health_import',timezone:'Asia/Taipei',exported_at,range:{start:date,end:date},
+    activity_daily:[
+      {...all,source:'有完整依據',completeness:'complete'},
+      {...all,source:'來源未確認'},
+      {...all,source:'已知部分時段',completeness:'partial'},
+      {...all,source:'缺少爬樓梯段數',flights_climbed:null,completeness:'complete'},
+      {date,source:'無資料',steps:null,completeness:'complete'},
+    ],
+    nutrition_daily:[{date,calories:120,completeness:'complete'}],
+  }))
+  const beforeMidnight = preview('2026-11-30T15:59:59Z')
+  expect(beforeMidnight.skipped).toEqual([])
+  expect(beforeMidnight.batch.activity_daily.map(row => row.completeness)).toEqual(['partial','partial','partial','partial'])
+  const afterMidnight = preview('2026-11-30T16:00:00Z')
+  expect(afterMidnight.batch.activity_daily.map(row => row.completeness)).toEqual(['complete','unknown','partial','partial'])
+  expect(afterMidnight.batch.activity_daily[0]).toMatchObject({date,steps:0,walking_running_distance_km:0,flights_climbed:0})
+  expect(filterRestingEnergy(afterMidnight.batch,false).activity_daily[0]).toMatchObject({completeness:'complete',resting_energy_kcal:null})
+  expect(beforeMidnight.batch.nutrition_daily[0].completeness).toBe('complete')
 })
 
 it('selects the newest positive measurement independently and preserves legacy manual settings', async () => {

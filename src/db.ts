@@ -1,9 +1,9 @@
 import Dexie, { type Table } from 'dexie'
 import { z } from 'zod'
 import {
-  activityKeys, activityRow, bodySchema, dbPhotoSchema, defaults, duplicate, foodSchema, id, appleKeys, labSchema,
-  now, rangeSchema, readJson, sampleSchema, settingsSchema, stamp, states, statusSchema, templateSchema, nutritionRow,
-  type Body, type Food, type HealthImport, type Lab, type Settings, type Template, type Range,
+  activityMetricKeys, activityRow, bodyKeys, bodySchema, dbPhotoSchema, defaults, duplicate, foodSchema, id, appleKeys, labSchema,
+  mealGroupSchema, mealPlacementSchema, now, rangeSchema, readJson, sampleSchema, settingsSchema, stamp, states, statusSchema, templateSchema, nutritionRow,
+  type Body, type Food, type HealthImport, type Lab, type Settings, type Template, type Range, type MealPlacement,
 } from './domain'
 
 const snapshotMeta = z.object({ id: z.string().min(1), exportedAt: stamp, range: rangeSchema })
@@ -80,16 +80,80 @@ async function reopenDays(database: NutritionDB, dates: string[]) {
   return completed.length > 0
 }
 
+function checkMealGroups(foods:Food[]) {
+  const placements = new Map<string,string>()
+  for (const food of foods) {
+    if (!food.mealGroup) continue
+    const {id,name,time} = food.mealGroup
+    const placement = JSON.stringify([name,time,food.date,food.meal])
+    if (placements.has(id) && placements.get(id) !== placement) throw Error('同一餐點的名稱、日期、時間或餐別不一致。')
+    placements.set(id,placement)
+  }
+}
+
+const mealMembers = (database:NutritionDB, groupId:string) =>
+  database.foodEntries.filter(food => food.mealGroup?.id === groupId).toArray()
+
+export async function groupFoods(ids:string[],name:string,database = db) {
+  const selected = [...new Set(ids)]
+  if (selected.length < 2) throw Error('請選擇至少兩筆飲食。')
+  return database.transaction('rw',database.foodEntries,async () => {
+    const foods = (await database.foodEntries.bulkGet(selected)).filter((food):food is Food => food != null)
+    const first = foods[0]
+    if (foods.length !== selected.length || foods.some(food => food.mealGroup || food.date !== first.date || food.meal !== first.meal)) {
+      throw Error('只能合併同一天、同餐別的獨立飲食。')
+    }
+    const time = foods.flatMap(food => food.time ? [food.time] : []).sort()[0] ?? null
+    const mealGroup = mealGroupSchema.parse({id:id(),name,time})
+    await database.foodEntries.bulkPut(foods.map(food => ({...food,mealGroup})))
+    return mealGroup.id
+  })
+}
+
+export async function updateMealGroup(placement:MealPlacement,database = db) {
+  const {date,meal,...mealGroup} = mealPlacementSchema.parse(placement)
+  return database.transaction('rw',database.foodEntries,database.dailyStatuses,async () => {
+    const foods = await mealMembers(database,mealGroup.id)
+    if (!foods.length) throw Error('找不到這份餐點。')
+    const timeChanged = foods[0].mealGroup?.time !== mealGroup.time
+    const placementChanged = timeChanged || foods.some(food => food.date !== date || food.meal !== meal)
+    await database.foodEntries.bulkPut(foods.map(food => ({
+      ...food,date,meal,mealGroup,time:timeChanged ? mealGroup.time : food.time,
+    })))
+    return placementChanged && reopenDays(database,[date,...foods.map(food => food.date)])
+  })
+}
+
+export async function detachMealFoods(groupId:string,foodId?:string,database = db) {
+  await database.transaction('rw',database.foodEntries,async () => {
+    const foods = (await mealMembers(database,groupId)).filter(food => !foodId || food.id === foodId)
+    await database.foodEntries.bulkPut(foods.map(({mealGroup: _group,...food}) => food))
+  })
+}
+
+export async function deleteMealGroup(groupId:string,database = db) {
+  return database.transaction('rw',[database.foodEntries,database.medicalCheckups,database.photos,database.dailyStatuses], async () => {
+    const foods = await mealMembers(database,groupId)
+    await database.foodEntries.bulkDelete(foods.map(food => food.id))
+    for (const photo of new Set(foods.flatMap(food => food.photoId ? [food.photoId] : []))) await removeUnusedPhoto(photo,database)
+    return reopenDays(database,foods.map(food => food.date))
+  })
+}
+
 export async function saveFoodBatch(rows: Food[], allowDuplicates: boolean, database = db) {
   const validated = z.array(foodSchema).min(1).max(2000).parse(rows)
+  checkMealGroups(validated)
   return database.transaction('rw', database.foodEntries, database.importHistory, database.dailyStatuses, async () => {
     const all = await database.foodEntries.toArray()
+    const groupIds = new Map<string,string>()
     const accepted: Food[] = []
     for (const row of validated) {
       if (!allowDuplicates && [...all, ...accepted].some(other => duplicate(row, other))) {
         throw Error('發現可能重複的紀錄，請確認後再匯入')
       }
-      accepted.push({ ...row, id: id() })
+      if (row.mealGroup && !groupIds.has(row.mealGroup.id)) groupIds.set(row.mealGroup.id,id())
+      const mealGroup = row.mealGroup && {...row.mealGroup,id:groupIds.get(row.mealGroup.id)!}
+      accepted.push({ ...row, mealGroup, id: id() })
     }
     await database.foodEntries.bulkAdd(accepted)
     await database.importHistory.add({id: id(), at: now(), count: accepted.length})
@@ -118,11 +182,20 @@ export async function saveWithPhoto(table: 'foodEntries' | 'medicalCheckups', ro
     const photoId = blob ? id() : row.photoId
     if (!blob && photoId && !await db.photos.get(photoId)) throw Error('找不到原照片，請移除照片後再儲存')
     const exportStatus = stored && 'exportState' in stored ? {exportState:stored.exportState,exportedBefore:stored.exportedBefore,exportConfirmedAt:stored.exportConfirmedAt} : {}
-    const validated = (table === 'foodEntries' ? foodSchema : labSchema).parse({ ...row, ...exportStatus, photoId })
+    let placement = {}
+    if (table === 'foodEntries' && 'food' in row) {
+      const group = stored && 'food' in stored ? stored.mealGroup : row.mealGroup
+      if (group) {
+        const anchor = stored && 'food' in stored ? stored : (await mealMembers(db,group.id))[0]
+        if (!anchor) throw Error('找不到這份餐點。請關閉編輯後再試。')
+        placement = {date:anchor.date,meal:anchor.meal,mealGroup:anchor.mealGroup}
+      } else placement = {mealGroup:undefined}
+    }
+    const validated = (table === 'foodEntries' ? foodSchema : labSchema).parse({ ...row, ...placement, ...exportStatus, photoId })
     if (blob && bytes && photoId) await db.photos.add({id: photoId, bytes, mime:blob.type})
     await collection.put(validated)
     if (previous && previous !== photoId) await removeUnusedPhoto(previous)
-    return table === 'foodEntries' && reopenDays(db, stored ? [stored.date, row.date] : [row.date])
+    return table === 'foodEntries' && reopenDays(db, stored ? [stored.date, validated.date] : [validated.date])
   })
 }
 export async function deleteWithPhoto(table: 'foodEntries' | 'medicalCheckups', key: string) {
@@ -134,10 +207,10 @@ export async function deleteWithPhoto(table: 'foodEntries' | 'medicalCheckups', 
     return table === 'foodEntries' && !!old && reopenDays(db, [old.date])
   })
 }
-async function removeUnusedPhoto(photoId: string) {
-  const foodCount = await db.foodEntries.where('photoId').equals(photoId).count()
-  const labCount = await db.medicalCheckups.where('photoId').equals(photoId).count()
-  if (!foodCount && !labCount) await db.photos.delete(photoId)
+async function removeUnusedPhoto(photoId: string,database = db) {
+  const foodCount = await database.foodEntries.where('photoId').equals(photoId).count()
+  const labCount = await database.medicalCheckups.where('photoId').equals(photoId).count()
+  if (!foodCount && !labCount) await database.photos.delete(photoId)
 }
 
 type Snapshot = NutritionDay | ActivityDay
@@ -156,34 +229,61 @@ export function selectDaily<T extends Snapshot, K extends keyof T>(rows: T[], fi
 export async function importHealth(batch: HealthImport, database = db) {
   const exportedAt = batch.exported_at
   const range = batch.range
-  await database.transaction('rw', [
+  const nutritionRows = batch.nutrition_daily.filter(row => appleKeys.some(key => row[key] != null))
+  const activityRows = batch.activity_daily.filter(row => activityMetricKeys.some(key => row[key] != null))
+  const bodyRows = batch.body_measurements.filter(row => bodyKeys.some(key => row[key] != null))
+  const records = [...nutritionRows,...activityRows,...bodyRows,...batch.samples]
+  const counts = {added:0,updated:0,skipped:batch.nutrition_daily.length + batch.activity_daily.length + batch.body_measurements.length - nutritionRows.length - activityRows.length - bodyRows.length,duplicate:false}
+  if (!records.length) return counts
+  const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(batch)))
+  const importId = 'apple:' + Array.from(new Uint8Array(digest),byte => byte.toString(16).padStart(2,'0')).join('')
+  return database.transaction('rw', [
     database.healthNutritionDaily, database.healthActivityDaily, database.bodyMeasurements,
     database.healthSamples, database.healthImportHistory,
   ], async () => {
-    for (const row of batch.nutrition_daily) {
-      await upsertSnapshot(database.healthNutritionDaily, row, appleKeys, {exportedAt, range})
+    if (await database.healthImportHistory.get(importId)) return {...counts,duplicate:true,skipped:counts.skipped + records.length}
+    for (const row of nutritionRows) {
+      counts[await upsertSnapshot(database.healthNutritionDaily, row, appleKeys, {exportedAt, range})]++
     }
-    for (const row of batch.activity_daily) {
-      await upsertSnapshot(database.healthActivityDaily, row, activityKeys, {exportedAt, range})
+    for (const row of activityRows) {
+      counts[await upsertSnapshot(database.healthActivityDaily, row, activityMetricKeys, {exportedAt, range})]++
     }
-    for (const row of batch.body_measurements) {
+    for (const row of bodyRows) {
       const fingerprint = JSON.stringify([row.date, row.time ?? null, ...Object.entries(row).filter(([key]) => !['date', 'time', 'sample_id', 'source'].includes(key))])
-      await database.bodyMeasurements.put(bodySchema.parse({ ...row, time: row.time ?? null,
-        id: 'apple:' + JSON.stringify([row.source, row.sample_id ?? fingerprint]), notes: '', calculatedBMI: false, calculatedRatio: false }))
+      const baseId = 'apple:' + JSON.stringify([row.source, row.sample_id ?? fingerprint])
+      let previous = await database.bodyMeasurements.get(baseId)
+      let measurementId = baseId
+      if (previous && (previous.date !== row.date || (previous.time != null && row.time != null && previous.time !== row.time))) {
+        measurementId = 'apple:' + JSON.stringify([row.source,row.sample_id,row.date,row.time ?? null])
+        previous = await database.bodyMeasurements.get(measurementId)
+      }
+      const readings = Object.fromEntries(bodyKeys.filter(key => row[key] != null).map(key => [key,row[key]]))
+      const next = bodySchema.parse({
+        notes:'',calculatedBMI:false,calculatedRatio:false,
+        ...row,...previous,...readings,time:row.time ?? previous?.time ?? null,id:measurementId,
+      })
+      counts[await writeHealthRecord(database.bodyMeasurements,next,previous)]++
     }
     for (const row of batch.samples) {
       const fingerprint = JSON.stringify([row.date, row.time ?? null, row.value, row.unit])
-      await database.healthSamples.put({ ...row, id: JSON.stringify([row.source, row.metric, row.sample_id ?? fingerprint]) })
+      const next = {...row,id:JSON.stringify([row.source,row.metric,row.sample_id ?? fingerprint])}
+      counts[await writeHealthRecord(database.healthSamples,next,await database.healthSamples.get(next.id))]++
     }
-    const records = [...batch.nutrition_daily, ...batch.activity_daily, ...batch.body_measurements, ...batch.samples]
-    if (!records.length) return
+    if (!counts.added && !counts.updated) return counts
     await database.healthImportHistory.add({
-      id: id(), at: now(), count: records.length, range, exportedAt, timezone:batch.timezone,
+      id: importId, at: now(), count: counts.added + counts.updated, range, exportedAt, timezone:batch.timezone,
       sources: [...new Set(records.map(r => r.source))], unsupported: batch.unsupported,
-      approximate: [...batch.body_measurements, ...batch.samples].some(r => !r.sample_id) ||
-        [...batch.nutrition_daily, ...batch.activity_daily].some(r => r.method !== 'daily_total' || r.completeness !== 'complete'),
+      approximate: [...bodyRows, ...batch.samples].some(r => !r.sample_id) ||
+        [...nutritionRows, ...activityRows].some(r => r.method !== 'daily_total' || r.completeness !== 'complete'),
     })
+    return counts
   })
+}
+
+async function writeHealthRecord<T>(table:Table<T,string>,next:T,previous:T|undefined): Promise<'added'|'updated'|'skipped'> {
+  if (previous && JSON.stringify(previous) === JSON.stringify(next)) return 'skipped'
+  await table.put(next)
+  return previous ? 'updated' : 'added'
 }
 
 async function upsertSnapshot<T extends Snapshot>(
@@ -194,8 +294,8 @@ async function upsertSnapshot<T extends Snapshot>(
   const newKey = JSON.stringify([row.date, row.source, context.range.start, context.range.end, row.completeness, row.method, recordedMetrics])
   const previous = await table.get(newKey)
   const next = { ...row, ...context, id: newKey } as T
-  if (previous && compareSnapshots(next, previous) < 0) return
-  await table.put(next)
+  if (previous && compareSnapshots(next, previous) <= 0) return 'skipped' as const
+  return writeHealthRecord(table,next,previous)
 }
 
 const photoWire = z.object({id: z.string().min(1), mime: z.enum(['image/jpeg', 'image/png', 'image/webp']), base64: z.base64()})
@@ -209,6 +309,9 @@ const backupData = z.object({
   dailyStatuses: z.array(statusSchema), userSettings: z.array(settingsSchema).max(1),
   photos: z.array(photoWire), importHistory: z.array(importLog),
 }).superRefine((data, ctx) => {
+  try {checkMealGroups(data.foodEntries)} catch (error) {
+    ctx.addIssue({code:'custom',path:['foodEntries'],message:(error as Error).message})
+  }
   const photoIds = new Set(data.photos.map(p => p.id))
   if ([...data.foodEntries, ...data.medicalCheckups].some(r => r.photoId && !photoIds.has(r.photoId))) {
     ctx.addIssue({code: 'custom', path: ['photos'], message: '備份缺少紀錄引用的照片'})
@@ -269,6 +372,9 @@ export async function restoreBackup(raw: string, mode: 'merge' | 'replace', data
   await database.transaction('rw', database.tables, async () => {
     if (mode === 'replace') await Promise.all(database.tables.map(table => table.clear()))
     if (mode === 'merge') {
+      const existingFoods = await database.foodEntries.toArray()
+      const existingIds = new Set(existingFoods.map(food => food.id))
+      checkMealGroups([...existingFoods,...data.foodEntries.filter(food => !existingIds.has(food.id))])
       for (const incoming of photos) {
         const existing = await database.photos.get(incoming.id)
         if (!existing) continue

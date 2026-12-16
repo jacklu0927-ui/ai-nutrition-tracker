@@ -374,13 +374,21 @@ html:has(dialog[open]),body:has(dialog[open]) {overflow:hidden;overscroll-behavi
 .body-summary .health-tile + .health-tile {border-inline-start:1px solid var(--line)}
 .body-summary .health-tile strong {font-size:clamp(1.2rem,5.65vw,1.65rem);line-height:1.2}
 .body-summary .health-tile em {font-size:.8rem}
-.activity-summary {margin:var(--space-3) 0 var(--space-2)}
-.activity-summary .health-tile {display:flex;flex-direction:row;justify-content:space-between;align-items:baseline;border-top:1px solid var(--line);padding-block:var(--space-2);font-size:.86rem}
-.activity-summary dd {margin:0;font-weight:680;text-align:end}
+.health-summary-body {margin-block-start:var(--space-2)}
+.health-summary-body p,.health-summary-meta p {margin:0}
+.health-summary-body h3,.health-summary-activity h3 {font-size:.96rem;margin:0}
+.health-summary-activity {border-top:1px solid var(--line);margin-top:var(--space-3);padding-top:var(--space-3)}
+.health-summary-activity time,.health-summary-meta {font-size:.79rem}
+.activity-summary {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:var(--space-2);margin:var(--space-2) 0}
+.health-summary .activity-summary .health-tile {grid-column:span 2;padding:var(--space-1) var(--space-2);font-size:.8rem}
+.health-summary .activity-summary [data-primary] {grid-column:span 3;border-radius:var(--radius-control);padding:var(--space-2) var(--space-3);background:color-mix(in srgb,var(--nutrient-fiber) var(--nutrient-tint),var(--nutrient-surface))}
+.health-summary .activity-summary [data-primary]:nth-child(2) {background:color-mix(in srgb,var(--nutrient-protein) var(--nutrient-tint),var(--nutrient-surface))}
+.activity-summary dt {color:var(--tinted-muted)}
+.activity-summary dd {margin:0;font-weight:680}
+.activity-summary [data-primary] dd {font-size:clamp(1.15rem,5vw,1.45rem);line-height:1.15}
+.health-summary-meta {display:grid;gap:var(--space-1);overflow-wrap:anywhere}
 .health-summary .button {white-space:normal}
-.health-summary .sync-line {margin-top:var(--space-2);font-size:.81rem}
-.health-info summary {font-size:.84rem;color:var(--accent-strong)}
-.health-info p {margin:0 0 var(--space-2)}
+.health-summary .sync-line {font-size:inherit;flex-wrap:wrap}
 .daily-food .meal-group + .meal-group {margin-top:var(--space-3)}
 .daily-food .meal-heading {background:var(--soft);padding:var(--space-1) var(--space-2);border-radius:var(--radius-sm);gap:var(--space-1) var(--space-2)}
 .daily-food .meal-heading h3 {padding:var(--space-1) 0}
@@ -422,3 +430,12 @@ html:has(dialog[open]),body:has(dialog[open]) {overflow:hidden;overscroll-behavi
 @media(prefers-reduced-motion:reduce) {
   .gauge-arc,.nutrient-progress::-webkit-progress-value {transition:none}
 }
+.diet-analysis {margin-block-start:var(--space-2)}
+.diet-analysis ul {display:grid;gap:var(--space-2);list-style:none;padding:0;margin:var(--space-2) 0 0}
+.diet-analysis li {padding:var(--space-2) var(--space-3);border-radius:var(--radius-control);overflow-wrap:anywhere;background:var(--soft)}
+.diet-analysis li[data-tone="positive"] {background:color-mix(in srgb,var(--nutrient-fiber) var(--nutrient-tint),var(--nutrient-surface))}
+.diet-analysis li[data-tone="attention"] {background:color-mix(in srgb,var(--nutrient-fat) var(--nutrient-tint),var(--nutrient-surface))}
+.diet-analysis li[data-tone="over"] {background:color-mix(in srgb,var(--alert) var(--nutrient-tint),var(--nutrient-surface))}
+.diet-analysis li strong {font-size:.78rem}
+.diet-analysis p {margin:var(--space-1) 0 0;font-size:.87rem}
+.diet-analysis > .button {margin-top:var(--space-1)}
