@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useRegisterSW } from 'virtual:pwa-register/react'
@@ -7,6 +7,7 @@ import { db } from './db'
 import { defaults, newFood, states, today, type Food } from './domain'
 import { duplicateFood, FoodDetails, FoodEditor, FoodImport, FoodLibrary } from './food'
 import { Dashboard, History } from './overview'
+import { NutritionDetail } from './nutrition-view'
 import { Modal } from './ui'
 import './styles.css'
 
@@ -28,6 +29,8 @@ type Overlay = {kind:'editor', food:Food, persisted?:boolean}|{kind:'details',fo
 function App() {
   const [page,setPage] = useState(currentPage)
   const [route,setRoute] = useState(() => location.hash)
+  const nutritionReturn = useRef<{hash:string,scroll:number} | undefined>(undefined)
+  const nutritionPage = route === '#home/nutrition'
   const [date,setDate] = useState(today)
   const [calendarToday,setCalendarToday] = useState(today)
   const [overlay,setOverlay] = useState<Overlay>()
@@ -73,7 +76,16 @@ function App() {
   const ingest = () => setOverlay({kind:'import'})
   const library = () => setOverlay({kind:'library'})
   useEffect(() => {
-    const hash = () => {setPage(currentPage());setRoute(location.hash);setOverlay(undefined);window.scrollTo(0,0)}
+    const hash = (event:HashChangeEvent) => {
+      setPage(currentPage());setRoute(location.hash);setOverlay(undefined)
+      const returnTo = nutritionReturn.current
+      if (new URL(event.oldURL).hash === '#home/nutrition' && returnTo?.hash === location.hash) {
+        requestAnimationFrame(() => {
+          window.scrollTo(0,returnTo.scroll)
+          document.querySelector<HTMLElement>('.nutrition-actions button:last-child')?.focus({preventScroll:true})
+        })
+      } else window.scrollTo(0,0)
+    }
     const prompt = (event:Event) => {event.preventDefault();setInstall(event as typeof install)}
     const installed = () => setInstall(null)
     let knownToday = today()
@@ -97,13 +109,33 @@ function App() {
       document.removeEventListener('visibilitychange',updateDate)
     }
   },[])
-  useEffect(() => {document.documentElement.dataset.theme = settings.theme},[settings.theme])
+  useEffect(() => {
+    const root = document.documentElement
+    const system = matchMedia('(prefers-color-scheme: dark)')
+    const theme = () => {
+      root.dataset.theme = settings.theme
+      root.dataset.palette = settings.theme === 'system' ? (system.matches ? 'dark' : 'light') : settings.theme
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content',getComputedStyle(root).getPropertyValue('--bg').trim())
+    }
+    theme()
+    system.addEventListener('change',theme)
+    return () => system.removeEventListener('change',theme)
+  },[settings.theme])
   useEffect(() => {
     if (!message) return
     const timer = window.setTimeout(() => setMessage(''),3800)
     return () => window.clearTimeout(timer)
   },[message])
   const navigate = (key:string) => {location.hash = key}
+  const openNutrition = () => {
+    nutritionReturn.current = {hash:location.hash,scroll:window.scrollY}
+    navigate('home/nutrition')
+    history.replaceState({...history.state,fromNutritionDashboard:true},'')
+  }
+  const backFromNutrition = () => {
+    if (history.state?.fromNutritionDashboard) history.back()
+    else location.replace('#home')
+  }
   const nav = <>{pages.map(({key,label,icon:Icon}) => <a key={key} href={'#'+key} aria-current={page === key ? 'page' : undefined}><Icon size={21}/><span>{label}</span></a>)}</>
   return <div className="app-shell">
     <aside className="sidebar">
@@ -121,13 +153,17 @@ function App() {
       {needRefresh && <div className="update-banner"><span>有新版本可使用。儲存目前的編輯後再更新。</span><button className="button primary" disabled={!!overlay || updating} onClick={() => void applyUpdate()}>{updating ? '正在更新' : '更新並重新載入'}</button><button className="icon-button" aria-label="稍後更新" onClick={() => setNeedRefresh(false)}><X size={18}/></button></div>}
       {offlineReady && <div className="update-banner"><CheckCircle2 size={18}/><span>離線資源已快取。</span><button className="icon-button" aria-label="關閉離線通知" onClick={() => setOfflineReady(false)}><X size={18}/></button></div>}
       {backupDue && !backupDismissed && <div className="backup-banner"><span>已到備份提醒時間。</span><a href="#settings">前往設定</a><button className="icon-button" aria-label="關閉備份提醒" onClick={() => setBackupDismissed(true)}><X size={16}/></button></div>}
-      {page === 'home' && <Dashboard {...{date,calendarToday,settings,foods,add,ingest,library,open,navigate}} change={setDate}/>}
+      <div className="page-view" key={page === 'home' && nutritionPage ? route : page}>
+      {page === 'home' && (nutritionPage ?
+        <NutritionDetail {...{date,calendarToday,settings}} foods={foods.filter(food => food.date === date)} settingsLink={() => navigate('settings/goals')} back={backFromNutrition}/> :
+        <Dashboard {...{date,calendarToday,settings,foods,add,ingest,library,open,navigate,openNutrition}} change={setDate}/>)}
       {page === 'history' && <History {...{date,calendarToday,foods,settings,open,add,ingest}} change={setDate}/>}
-      <Suspense fallback={<p role="status" className="muted">載入頁面中</p>}>
+      <Suspense fallback={<p role="status" className="loading-panel">載入頁面中</p>}>
         {page === 'trends' && <Trends {...{foods,settings,calendarToday}}/>}
         {page === 'health' && <Health key={route} {...{foods,settings}} notify={setMessage}/>}
         {page === 'settings' && <SettingsPage key={route} settings={settings} notify={setMessage}/>}
       </Suspense>
+      </div>
     </main>
     <nav className="mobile-nav" aria-label="底部導覽">{nav}</nav>
     {overlay?.kind === 'editor' && <FoodEditor key={overlay.food.id} initial={overlay.food} persisted={overlay.persisted} settings={settings} close={close} notify={setMessage}/>}

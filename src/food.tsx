@@ -114,7 +114,7 @@ export function FoodImport({settings, close, notify}:Common) {
 export function FoodList({foods, open, showMeal = true}: {foods:Food[], open:(row:Food)=>void, showMeal?:boolean}) {
   return <div className="food-list">{foods.map(row => <button key={row.id} className="food-row" onClick={() => open(row)}>
     <span className="food-meta"><strong>{row.food}</strong><small>{[row.time ?? '時間未填', showMeal && row.meal, row.quantity == null ? '' : fmt(row.quantity) + ' ' + unitLabel(row.unit), row.estimated ? '估算' : ''].filter(Boolean).join(' · ')}</small></span>
-    <span className="food-kcal">{row.calories == null ? '未取得' : <>{fmt(row.calories)} <small>kcal</small></>}</span>
+    <span className="food-kcal">{row.calories == null ? '未取得' : <>{fmt(row.calories)} <small>大卡</small></>}</span>
   </button>)}</div>
 }
 export function FoodDetails({food, settings, close, edit, copy, favorite, notify}:Common & {

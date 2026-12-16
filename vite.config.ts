@@ -10,7 +10,7 @@ export default defineConfig({
     manifest: {
       id: './', name: 'AI 飲食管理', short_name: '飲食管理', lang: 'zh-Hant-TW',
       display: 'standalone', scope: './', start_url: './',
-      theme_color: '#f4f7f4', background_color: '#f4f7f4',
+      theme_color: '#F6F4ED', background_color: '#F6F4ED',
       icons: [
         { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
         { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },

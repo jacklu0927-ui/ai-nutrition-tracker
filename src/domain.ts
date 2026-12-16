@@ -9,10 +9,7 @@ export const names: Record<Nutrient, string> = {
   saturated_fat: '飽和脂肪', trans_fat: '反式脂肪', sugar: '糖', fiber: '膳食纖維', sodium: '鈉',
 }
 export const unitOf = (key: Nutrient) => key === 'calories' ? 'kcal' : key === 'sodium' ? 'mg' : 'g'
-export const nutrientColor = (key:Nutrient) => ({
-  calories:'#c96a2b', protein:'#397db7', carbs:'#a78417', sugar:'#bf5985', fat:'#9266b5',
-  saturated_fat:'#765398', trans_fat:'#80758e', fiber:'#438866', sodium:'#597b93',
-}[key])
+export const nutrientColor = (key:Nutrient) => 'var(--nutrient-' + key + ')'
 export const displayUnit = (key:Nutrient) => key === 'calories' ? '大卡' : key === 'sodium' ? '毫克' : '公克'
 export const unitLabel = (unit:string) => ({g:'公克',kg:'公斤',ml:'毫升',kcal:'大卡',mg:'毫克'}[unit.toLowerCase()] ?? unit)
 export const sources = ['包裝營養標示', 'AI 估算', '手動輸入', '歷史紀錄', 'Apple 健康', '其他'] as const

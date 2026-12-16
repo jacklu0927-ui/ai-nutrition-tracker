@@ -30,6 +30,7 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
   }), [])
   const metrics: readonly Metric[] = mode === 'body' ? bodyKeys : mode === 'activity' ? chartActivity : mode === 'apple' ? appleKeys : keys
   const metric = metrics.includes(chosenMetric) ? chosenMetric : metrics[0]
+  const metricColor = keys.includes(metric as Nutrient) ? nutrientColor(metric as Nutrient) : 'var(--accent)'
   const unit = keys.includes(metric as Nutrient) ? displayUnit(metric as Nutrient)
     : metric === 'steps' ? '步' : display[metric].match(/（([^）]+)）$/)?.[1] ?? ''
   const reading = (value:number|null) => value == null ? '無紀錄' : [fmt(value),unit].filter(Boolean).join(' ')
@@ -111,7 +112,7 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
         {!data ? <Notice>請選擇有效日期，範圍上限為 3,660 天。</Notice> : values.length ? <>
           <div className="chart-frame" aria-label="趨勢圖表">
             <ResponsiveContainer width="100%" height="100%"><ComposedChart data={data} margin={{top:12,right:14,bottom:4,left:-14}}>
-              <defs><linearGradient id="chart-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={keys.includes(metric as Nutrient) ? nutrientColor(metric as Nutrient) : "#598676"} stopOpacity={0.35}/><stop offset="100%" stopColor={keys.includes(metric as Nutrient) ? nutrientColor(metric as Nutrient) : "#598676"} stopOpacity={0.02}/></linearGradient></defs>
+              <defs><linearGradient id="chart-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={metricColor} stopOpacity={0.35}/><stop offset="100%" stopColor={metricColor} stopOpacity={0.02}/></linearGradient></defs>
               <CartesianGrid vertical={false} stroke="var(--line)"/><XAxis dataKey="date" tickFormatter={shortDate} minTickGap={24} tick={{fill:'var(--muted)',fontSize:11}}/><YAxis tick={{fill:'var(--muted)',fontSize:11}} domain={[0,'auto']}/>
               <Tooltip trigger="click" filterNull={false} content={({active,payload}) => {
                 const row = payload?.[0]?.payload as typeof data[number] | undefined
@@ -119,8 +120,8 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
                 return <div className="panel trend-tooltip" role="status"><strong>{row.date}</strong><div>{display[metric]} {reading(row.value)}</div>
                   {row.quality && <div>{row.quality}</div>}{row.detail && <div>{row.detail}</div>}{row.goal != null && <div>當日目標 {reading(row.goal)}</div>}</div>
               }}/>
-              {data.some(row => row.goal != null) && <Line dataKey="goal" name="當日目標" stroke="#bd7627" strokeDasharray="4 4" dot={{r:3}} connectNulls={false} isAnimationActive={false}/>}
-              <Area type="linear" dataKey="value" stroke={keys.includes(metric as Nutrient) ? nutrientColor(metric as Nutrient) : "#598676"} fill="url(#chart-fill)" strokeWidth={2} connectNulls={false} dot={values.length < 33} isAnimationActive={false}/>
+              {data.some(row => row.goal != null) && <Line dataKey="goal" name="當日目標" stroke="var(--ring-ink)" strokeDasharray="4 4" dot={{r:3}} connectNulls={false} isAnimationActive={false}/>}
+              <Area type="linear" dataKey="value" stroke={metricColor} fill="url(#chart-fill)" strokeWidth={2} connectNulls={false} dot={values.length < 33} isAnimationActive={false}/>
             </ComposedChart></ResponsiveContainer>
           </div>
           <details><summary>查看逐日數值</summary><div className="table-wrap"><table><thead><tr><th>日期</th><th>數值</th><th>來源與完整性</th></tr></thead><tbody>{data.map(r => <tr key={r.date}><td>{r.date}</td><td>{reading(r.value)}</td><td>{[r.detail,r.quality].filter(Boolean).join(' · ') || '—'}</td></tr>)}</tbody></table></div></details>

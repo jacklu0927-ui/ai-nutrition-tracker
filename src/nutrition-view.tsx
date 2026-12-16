@@ -1,0 +1,125 @@
+import { useEffect, useRef, type CSSProperties } from 'react'
+import { ArrowRight, ChevronLeft } from 'lucide-react'
+import { displayUnit, fmt, names, nutrientColor, total, type Food, type Nutrient, type Settings } from './domain'
+import { activeGoal } from './nutrition-goals'
+
+const macros = ['protein','carbs','fat'] as const
+const macroEnergy: Partial<Record<Nutrient,number>> = {protein:4,carbs:4,fat:9}
+const upperLimits: Nutrient[] = ['saturated_fat','trans_fat','sodium']
+const groups = [
+  {title:'脂肪組成', fields:['saturated_fat','trans_fat'], tone:'fat'},
+  {title:'糖與膳食纖維', fields:['sugar','fiber'], tone:'sugar'},
+  {title:'礦物質', fields:['sodium'], tone:'sodium'},
+] as const
+
+function dailyNutrition(rows:Food[], settings:Settings, date:string, currentDay:string) {
+  const sum = total(rows)
+  return (key:Nutrient) => ({
+    key, value:sum[key], target:activeGoal(settings,key,date,currentDay),
+    partial:sum[key] != null && rows.some(row => row[key] == null),
+  })
+}
+type Reading = ReturnType<ReturnType<typeof dailyNutrition>>
+type DailyProps = {foods:Food[], settings:Settings, date:string, calendarToday:string, settingsLink:()=>void}
+
+function Energy({reading, label}: {reading:Reading, label:string}) {
+  const {value,target,partial} = reading
+  const remaining = value != null && target != null ? target - value : null
+  const percentage = value != null && target != null && target > 0 ? value / target * 100 : null
+  const percentLabel = percentage == null ? null : fmt(Math.round(percentage)) + '%'
+  return <div className="energy-hero macro-tile" data-over={remaining != null && remaining < 0}>
+    <div className="energy-copy">
+      <h2>{label}</h2>
+      {label !== '熱量攝取' && <small className="energy-metric">熱量</small>}
+      <div className="energy-reading"><strong>{value == null ? '未記錄' : fmt(value)}</strong>{value != null && <small>大卡</small>}</div>
+      {target != null && <p>每日目標 {fmt(target)} 大卡</p>}
+      {remaining != null && <p className={remaining < 0 ? 'limit-warning' : undefined}>
+        {remaining < 0 ? '超出 ' + fmt(-remaining) + ' 大卡' : remaining === 0 ? (partial ? '已知小計已達目標' : '已達熱量目標') : (partial ? '依已知小計尚差 ' : '剩餘 ') + fmt(remaining) + ' 大卡'}
+      </p>}
+      {partial && <small className="energy-quality">已知小計，資料不完整</small>}
+    </div>
+    {percentage != null && <div className="energy-gauge" role="img" aria-label={'熱量目標進度 ' + percentLabel + (partial ? '，依已知小計' : '')}>
+      <svg viewBox="0 0 100 100" aria-hidden="true">
+        <circle className="gauge-track" cx="50" cy="50" r="44"/>
+        <circle className="gauge-arc" cx="50" cy="50" r="44" pathLength="100" strokeDasharray={Math.min(percentage,100) + ' 100'} opacity={percentage > 0 ? 1 : 0} transform="rotate(-90 50 50)"/>
+      </svg>
+      <div aria-hidden="true"><strong>{percentLabel}</strong><small>{partial ? '已知小計' : '熱量目標'}</small></div>
+    </div>}
+  </div>
+}
+
+function NutrientReading({reading, row = false}: {reading:Reading, row?:boolean}) {
+  const {key,value,target,partial} = reading
+  const label = key === 'sugar' ? '總糖' : names[key]
+  const limit = upperLimits.includes(key)
+  const over = key !== 'sugar' && value != null && target != null && value > target
+  return <div className={row ? 'nutrient-reading nutrient-detail-row' : 'nutrient-reading macro-tile'} style={{'--nutrient':nutrientColor(key)} as CSSProperties}>
+    <span className="nutrient-label">{label}</span>
+    <div className="nutrient-magnitude"><strong data-missing={value == null}>{value == null ? '未記錄' : fmt(value)}</strong>{value != null && <small>{displayUnit(key)}</small>}</div>
+    {target != null && <small className="nutrient-target">{key === 'sugar' ? '總糖參考' : limit ? '上限' : '目標'} {fmt(target)} {displayUnit(key)}</small>}
+    {target != null && target > 0 && value != null && <progress className="nutrient-progress" max={target} value={Math.min(target,value)}
+      aria-label={label + (limit ? '上限使用量' : key === 'sugar' ? '參考值比較' : '進度')}/>}
+    {over && <small className="limit-warning">{limit ? '超出上限' : '超出設定值'}</small>}
+    {partial && <small className="nutrient-quality">已知小計，資料不完整</small>}
+  </div>
+}
+
+function MacroEnergyRatio({readings}: {readings:Reading[]}) {
+  const amounts = readings.flatMap(({key,value,partial}) => {
+    const factor = macroEnergy[key]
+    return factor != null && value != null && !partial ? [{key,energy:value * factor}] : []
+  })
+  const totalEnergy = amounts.reduce((sum,amount) => sum + amount.energy,0)
+  if (amounts.length !== macros.length || !Number.isFinite(totalEnergy) || totalEnergy <= 0) return null
+  return <figure className="macro-ratio" aria-label="三大營養素能量比例">
+    <figcaption><h3>能量比例</h3><p>以三大營養素換算的能量為基準。每公克蛋白質與碳水各 4 大卡，脂肪 9 大卡。</p></figcaption>
+    <div className="macro-ratio-bar" aria-hidden="true">{amounts.map(({key,energy}) =>
+      <span key={key} style={{width:(energy / totalEnergy * 100) + '%',backgroundColor:nutrientColor(key)}}/>)}</div>
+    <ul className="macro-ratio-values">{amounts.map(({key,energy}) =>
+      <li key={key} style={{'--nutrient':nutrientColor(key)} as CSSProperties}>{names[key]} <strong>{fmt(energy / totalEnergy * 100)}%</strong></li>)}</ul>
+  </figure>
+}
+
+export function NutritionSummary({foods,settings,date,calendarToday,settingsLink,details}: DailyProps & {details:()=>void}) {
+  const read = dailyNutrition(foods,settings,date,calendarToday)
+  return <section className="overview-nutrients" aria-label="營養攝取">
+    <div className="macro-grid">
+      <Energy reading={read('calories')} label={date === calendarToday ? '今日營養攝取' : '當日營養攝取'}/>
+      <div className="macro-strip">{(['protein','carbs','sugar'] as const).map(key => <NutrientReading key={key} reading={read(key)}/>)}</div>
+    </div>
+    <div className="nutrition-actions">
+      <button className="button plain" onClick={settingsLink}>設定目標</button>
+      <button className="button plain" onClick={details}>查看完整營養資訊 <ArrowRight size={16}/></button>
+    </div>
+  </section>
+}
+
+export function NutritionDetail({foods,settings,date,calendarToday,settingsLink,back}: DailyProps & {back:()=>void}) {
+  const title = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { title.current?.focus({preventScroll:true}) },[])
+  const read = dailyNutrition(foods,settings,date,calendarToday)
+  const macroReadings = macros.map(read)
+  return <article className="nutrition-detail stack">
+    <header className="subpage-heading">
+      <button className="button plain" onClick={back}><ChevronLeft size={18}/>返回每日總覽</button>
+      <h1 ref={title} tabIndex={-1}>完整營養資訊</h1>
+      <p className="muted"><time dateTime={date}>{date}</time> · App 飲食紀錄</p>
+    </header>
+    <Energy reading={read('calories')} label="熱量攝取"/>
+    <section className="panel detail-macros"><h2>三大營養素</h2><div className="macro-strip">
+      {macroReadings.map(reading => <NutrientReading key={reading.key} reading={reading}/>)}
+    </div><MacroEnergyRatio readings={macroReadings}/></section>
+    <section className="panel grouped-nutrition">
+      {groups.map(({title:group,fields,tone}) => <div key={group} style={{'--nutrient':nutrientColor(tone)} as CSSProperties}><h2>{group}</h2>
+        {fields.map(key => <NutrientReading key={key} reading={read(key)} row/>)}
+        {group === '糖與膳食纖維' && settings.plan !== '單純飲食紀錄' && date >= (settings.goalsSince ?? calendarToday) && settings.addedSugar != null &&
+          <p className="muted">添加糖參考值 {fmt(settings.addedSugar)} 公克。飲食紀錄的糖欄位為總糖。</p>}
+      </div>)}
+    </section>
+    <section className="panel nutrition-notes">
+      <h2>資料與目標</h2>
+      <p>{foods.length ? '已知小計只計入有填寫的營養值。上限表示應控制的每日攝取量。' : '這一天還沒有飲食紀錄。'}</p>
+      <button className="button" onClick={settingsLink}>設定目標</button>
+    </section>
+  </article>
+}

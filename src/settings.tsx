@@ -2,7 +2,7 @@ import { useLiveQuery } from "dexie-react-hooks"
 import { useState } from 'react'
 import { ArrowDown, ArrowUp, BookOpen, Database, Download, Monitor, Moon, Settings2, Sun, Trash2 } from 'lucide-react'
 import {
-  bodyLabels, daysIn, errorText, factors, fmt, keys, names, now, recent, settingsSchema, today, total, displayUnit,
+  bodyLabels, daysIn, errorText, factors, fmt, keys, names, now, recent, settingsSchema, today, total, displayUnit, nutrientColor,
   goalBodyKeys, goalBodyOverrides, latestGoalMeasurements, type GoalBodyKey,
   type Range, type Settings,
 } from './domain'
@@ -295,7 +295,7 @@ function Preferences({settings,notify,section}:{settings:Settings,notify:Notify,
             : patch({goals:{...listed,...values}})}/>
           <NumberField label="添加糖參考值（公克）" value={draft.addedSugar} change={addedSugar => patch({addedSugar})}/>
         </> : <dl>
-          {keys.map(key => <div className="between nutrient-line" key={key}><dt>{key === 'sugar' ? '總糖（參考）' : names[key]}</dt><dd>{fmt(listed[key])} {displayUnit(key)}</dd></div>)}
+          {keys.map(key => <div className="between nutrient-line" key={key}><dt style={{borderInlineStartColor:nutrientColor(key)}}>{key === 'sugar' ? '總糖（參考）' : names[key]}</dt><dd>{fmt(listed[key])} {displayUnit(key)}</dd></div>)}
           <div className="between nutrient-line"><dt>添加糖（參考）</dt><dd>{fmt(draft.addedSugar)} 公克</dd></div>
         </dl>}
         <p className="muted">飲食紀錄中的糖是總糖。添加糖參考值獨立保存，需有添加糖紀錄才能比較。</p>

@@ -2,16 +2,50 @@ import { useEffect, useRef, useState, type ReactNode, type FormEvent } from 'rea
 import { useLiveQuery } from 'dexie-react-hooks'
 import { CalendarDays, ChevronLeft, ChevronRight, ClipboardPaste, FileJson, ImagePlus, X } from 'lucide-react'
 import { db, photoBlob } from './db'
-import { errorText, keys, names, num, recent, shift, today, displayUnit, technicalDetails, type Nutrition, type Range } from './domain'
+import { errorText, keys, names, num, recent, shift, today, displayUnit, nutrientColor, technicalDetails, type Nutrition, type Range } from './domain'
 import { clipboardRead, compress, readFile } from './files'
 
 export const dateLabel = (s: string) => s.replaceAll('-', '/')
 export type Notify = (message: string) => void
-export function Modal({title, close, children, editor, submitId, saving}: {title: string, close: () => void, children: ReactNode, editor?:boolean, submitId?:string, saving?:boolean}) {
+export function Modal({title, close, children, editor, submitId, saving, sheet}: {title: string, close: () => void, children: ReactNode, editor?:boolean, submitId?:string, saving?:boolean, sheet?:boolean}) {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => { ref.current?.showModal() }, [])
-  return <dialog ref={ref} className={editor ? "dialog editor-dialog" : "dialog"} onCancel={e => { e.preventDefault(); close() }} aria-label={title}>
-    <header className="dialog-header">{editor && <button type="button" className="button plain" onClick={close}>取消</button>}<h2>{title}</h2>{editor ? <button type="submit" form={submitId} disabled={saving} className="button plain" aria-label="儲存飲食">{saving ? "儲存中" : "儲存"}</button> : <button type="button" aria-label="關閉" className="icon-button" onClick={close}><X size={21}/></button>}</header>
+  useEffect(() => {
+    const dialog = ref.current
+    const opener = document.activeElement
+    if (!dialog) return
+    dialog.showModal()
+    const viewport = window.visualViewport
+    const fitViewport = () => {
+      if (!viewport || viewport.scale !== 1 || !matchMedia('(max-width: 600px)').matches) {
+        dialog.style.removeProperty('--visible-height')
+        dialog.style.removeProperty('--keyboard-offset')
+        dialog.style.removeProperty('--viewport-top')
+        return
+      }
+      dialog.style.setProperty('--visible-height', viewport.height + 'px')
+      dialog.style.setProperty('--keyboard-offset', Math.max(0,window.innerHeight - viewport.height - viewport.offsetTop) + 'px')
+      dialog.style.setProperty('--viewport-top', viewport.offsetTop + 'px')
+    }
+    fitViewport()
+    viewport?.addEventListener('resize',fitViewport)
+    viewport?.addEventListener('scroll',fitViewport)
+    return () => {
+      viewport?.removeEventListener('resize',fitViewport)
+      viewport?.removeEventListener('scroll',fitViewport)
+      dialog.close()
+      if (opener instanceof HTMLElement && opener.isConnected && !document.querySelector('dialog[open]')) opener.focus({preventScroll:true})
+    }
+  }, [])
+  const dismiss = () => {
+    const dialog = ref.current
+    if (!dialog || !sheet || !matchMedia('(max-width: 600px) and (prefers-reduced-motion: no-preference)').matches) {close();return}
+    if (dialog.dataset.closing) return
+    dialog.dataset.closing = 'true'
+    const animation = dialog.animate([{transform:'translateY(0)'},{transform:'translateY(100%)'}],{duration:180,easing:'ease-in',fill:'forwards'})
+    void animation.finished.then(close,() => {})
+  }
+  return <dialog ref={ref} className={editor ? "dialog editor-dialog" : sheet ? "dialog choice-sheet" : "dialog"} onCancel={e => { e.preventDefault(); dismiss() }} aria-label={title}>
+    <header className="dialog-header">{editor && <button type="button" className="button plain" onClick={close}>取消</button>}<h2>{title}</h2>{editor ? <button type="submit" form={submitId} disabled={saving} className="button plain" aria-label="儲存飲食">{saving ? "儲存中" : "儲存"}</button> : <button type="button" aria-label="關閉" className="icon-button" onClick={dismiss}><X size={21}/></button>}</header>
     <div className="dialog-content">{children}</div>
   </dialog>
 }
@@ -22,7 +56,9 @@ export function NumberField({label, value, change, positive = false}: {label:str
   return <Field label={label}><input type="number" inputMode="decimal" step="any" min={positive ? '0.000001' : '0'} placeholder="未填寫" value={value ?? ''} onChange={e => change(num(e.target.value))}/></Field>
 }
 export function NutrientFields({value, change}: {value: Nutrition, change:(v:Partial<Nutrition>)=>void}) {
-  return <div className="nutrient-inputs">{keys.map(key => <NumberField key={key} label={names[key] + '（' + displayUnit(key) + '）'} value={value[key]} change={n => change({[key]: n})}/>)}</div>
+  return <div className="nutrient-inputs">{keys.map(key => <div className="nutrient-field" key={key} style={{borderInlineStartColor:nutrientColor(key)}}>
+    <NumberField label={names[key] + '（' + displayUnit(key) + '）'} value={value[key]} change={n => change({[key]: n})}/>
+  </div>)}</div>
 }
 export function Empty({icon, title, children}: {icon:ReactNode, title:string, children?:ReactNode}) {
   return <div className="empty"><div className="empty-icon">{icon}</div><strong>{title}</strong>{children && <div className="muted">{children}</div>}</div>
