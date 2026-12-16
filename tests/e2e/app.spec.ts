@@ -332,10 +332,20 @@ for (const [width,height] of [[375,812],[390,844],[402,874],[430,932],[768,1024]
     for (const label of ['首頁','飲食紀錄','趨勢分析','健康數據','設定']) {
       await nav(page,label).click()
       await expect(page.getByRole('heading',{level:1})).toBeVisible()
+      if (label === '趨勢分析') {
+        await expect(page.getByText('此期間沒有可繪製的資料', {exact:true})).toBeVisible()
+        await expect(page.getByLabel('趨勢圖表')).toHaveCount(0)
+      }
       const layout = await page.evaluate(() => ({inner:innerWidth, scroll:document.documentElement.scrollWidth}))
       expect(layout.scroll).toBeLessThanOrEqual(layout.inner)
       const navTargets = await page.getByRole('navigation').filter({visible:true}).getByRole('link').evaluateAll(nodes => nodes.map(n => [n.getBoundingClientRect().width,n.getBoundingClientRect().height]))
       for (const [w,h] of navTargets) {expect(w).toBeGreaterThanOrEqual(44);expect(h).toBeGreaterThanOrEqual(44)}
+    }
+    for (const label of ['個人資料','營養目標','外觀','餐別','AI 飲食分析提示詞','Apple 健康與捷徑','資料與備份','關於']) {
+      await page.getByRole('button',{name:label,exact:true}).click()
+      await expect(page.getByRole('heading',{name:label,level:1,exact:true})).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      await page.getByRole('link',{name:'返回設定',exact:true}).click()
     }
   })
 }
@@ -1042,6 +1052,10 @@ test('UI03 趨勢詳情、健康匯入與測量歷史', async ({page,browserName
   await expect(metric.getByText('統計 1 天')).toBeVisible()
   await metric.getByRole('button',{name:'關閉'}).click()
   await expect(page.getByText('2026/12/10 至 2026/12/16',{exact:true})).toBeVisible()
+  await page.getByRole('button',{name:/^蛋白質 每日平均/}).click()
+  await metric.getByRole('button',{name:'設為主圖'}).click()
+  await expect(metric).toBeHidden()
+  await expect(page.locator('.trend-analysis').getByRole('heading',{name:'蛋白質',exact:true})).toBeVisible()
   await page.getByRole('button',{name:'身體數據',exact:true}).click()
   await expect(page.getByText('期間變化 -0.8 公斤')).toBeVisible()
   await page.getByRole('button',{name:'日常活動',exact:true}).click()
@@ -1107,6 +1121,11 @@ test('UI04 設定導覽、個人覆寫、營養建議與整合工具', async ({p
   await expect(profile.getByText('65.4',{exact:true})).toBeVisible()
   await back()
   await section('營養目標').click()
+  await section('自訂目標').click()
+  await expect(section('自訂目標')).toHaveAttribute('aria-pressed','true')
+  await expect(section('建議目標')).toHaveCount(0)
+  await section('取消變更').click()
+  await expect(section('僅紀錄')).toHaveAttribute('aria-pressed','true')
   await expect(section('確認並儲存營養目標')).toBeDisabled()
   await expect(section('取消變更')).toBeDisabled()
   await expect(profile.locator('.settings-body-summary > div')).toHaveCount(3)
@@ -1188,4 +1207,8 @@ test('UI04 設定導覽、個人覆寫、營養建議與整合工具', async ({p
   await section('營養目標').click()
   await expect(recommendation).toHaveText(suggested)
   await capture('goals-dark')
+  await expect(page.getByText('已到備份提醒時間。')).toBeHidden()
+  await page.clock.setFixedTime(new Date('2026-12-24T04:20:00Z'))
+  await page.reload()
+  await expect(page.getByText('已到備份提醒時間。')).toBeVisible()
 })

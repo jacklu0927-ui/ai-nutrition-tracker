@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { createBackup, importHealth, inspectBackup, NutritionDB, restoreBackup, saveFoodBatch, selectDaily } from '../src/db'
+import { createBackup, importHealth, inspectBackup, NutritionDB, photoBlob, restoreBackup, saveFoodBatch, selectDaily } from '../src/db'
 import { defaults, empty, newFood, parseFood, parseHealth, states, total } from '../src/domain'
 
 let db:NutritionDB
@@ -154,16 +154,44 @@ it('完整備份還原各資料表，舊版備份補齊相容欄位並保留匯�
     expect(await db.dailyStatuses.get(date)).toEqual({date,completed:true})
   }
 })
-it('v1 到 v3 migration 保留飲食、舊匯出確認及照片索引', async () => {
+it.each([1,2])('v%i 到 v3 migration 保留飲食、照片、收藏、健康、營養目標及設定', async version => {
   const legacy = new Dexie(db.name)
-  legacy.version(1).stores({foodEntries:'id,date,meal,source,exportState,photoId'})
+  legacy.version(version).stores({
+    foodEntries:'id,date,meal,source,exportState,photoId' + (version === 2 ? ',externalId,updatedAt' : ''),
+    foodTemplates:'id,food,favorite', bodyMeasurements:'id,date,source', dailyStatuses:'date', userSettings:'id', photos:'id',
+    healthNutritionDaily:'id,date,[date+source]', healthActivityDaily:'id,date,[date+source]',
+  })
   await legacy.open()
-  const row = {...newFood(),food:'舊資料',exportState:states[3]}
+  const date = '2026-12-14'
+  const row = {...newFood(date),food:'舊資料',photoId:'photo',exportState:states[3]}
   const {externalId: _legacyId,exportedBefore: _legacyExport,trans_fat: _legacyFat,...old} = row
-  await legacy.table('foodEntries').add(old)
-  legacy.close()
+  const {trans_fat: _oldGoalFat,...goals} = {...empty(),calories:1800}
+  const {addedSugar: _oldAddedSugar,...settings} = {...defaults,goals,goalsSince:date,readShortcut:'舊查詢名稱',writeShortcut:'舊寫入名稱'}
+  const {trans_fat: _oldTemplateFat,...template} = {...empty(),id:'favorite',food:'舊收藏',favorite:true}
+  const body = {id:'body',date,source:'手動輸入',weight_kg:65}
+  const status = {date,completed:true}
+  const nutrition = {id:'nutrition',date,source:'舊來源',calories:400}
+  const activity = {id:'activity',date,source:'舊來源',steps:0,active_energy_kcal:null}
+  try {
+    await legacy.table('foodEntries').add(version === 1 ? old : {...old,externalId:'original-id',exportedBefore:true})
+    await legacy.table('userSettings').add(settings)
+    await legacy.table('foodTemplates').add(template)
+    await legacy.table('bodyMeasurements').add(body)
+    await legacy.table('dailyStatuses').add(status)
+    await legacy.table('healthNutritionDaily').add(nutrition)
+    await legacy.table('healthActivityDaily').add(activity)
+    await legacy.table('photos').add({id:'photo',blob:new Blob(['legacy-photo'],{type:'image/jpeg'})})
+  } finally {legacy.close()}
   await db.open()
-  expect(await db.foodEntries.get(row.id)).toMatchObject({food:'舊資料',externalId:null,exportedBefore:true,trans_fat:null,exportState:states[3]})
+  expect(await db.foodEntries.get(row.id)).toEqual({...old,externalId:version === 1 ? null : 'original-id',exportedBefore:true,trans_fat:null})
+  expect(await db.userSettings.get('settings')).toEqual({...settings,addedSugar:null,goals:{...goals,trans_fat:null}})
+  expect(await db.foodTemplates.get('favorite')).toEqual({...template,trans_fat:null})
+  expect(await db.bodyMeasurements.get('body')).toEqual(body)
+  expect(await db.dailyStatuses.get(date)).toEqual(status)
+  expect(await db.healthNutritionDaily.get('nutrition')).toEqual(nutrition)
+  expect(await db.healthActivityDaily.get('activity')).toEqual(activity)
+  const photo = await db.photos.get('photo')
+  expect(photo && await photoBlob(photo).text()).toBe('legacy-photo')
 })
 
 it('keeps Taipei activity dates, real zero, and historical snapshots separate', async () => {

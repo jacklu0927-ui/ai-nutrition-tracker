@@ -1,4 +1,4 @@
-# AI 飲食管理 · AI Nutrition Tracker
+# AI 飲食管理 V2.2 · AI Nutrition Tracker
 
 適用於 iPhone、Android 平板和 Windows 的台灣繁體中文個人飲食管理 PWA。應用程式將飲食、照片、設定和健康資料保存在該瀏覽器的 IndexedDB。首次載入正式版並完成快取後，可離線記錄、查看、匯入、匯出及還原。
 
@@ -18,15 +18,15 @@ npm run build
 npm run preview
 ~~~
 
-預覽的預設網址為 http://localhost:4173。請固定使用同一網址、瀏覽器和設定檔。開發與預覽使用不同連接埠，因此資料庫各自獨立。這個開發環境原本只有 Node.js，驗證時以專案 work/package/bin/npm-cli.js 執行 npm，安裝一般 Node.js 後可使用上面的標準指令。
+預覽的預設網址為 http://localhost:4173。請固定使用同一網址、瀏覽器和設定檔。開發與預覽使用不同連接埠，因此資料庫各自獨立。
 
 ## 操作說明
 
 - 首頁提供台灣日期切換、熱量、營養素、最近的身體測量及當日活動。設定目標後會顯示目標進度。熱量與營養合計使用有填數值的紀錄。
 - 新增飲食可手動填寫、選照片、使用常用食物或匯入 JSON。已有紀錄點開後可編輯、複製、收藏、刪除或執行 Apple 健康匯出。數值空白代表未知，0 代表已知為零。
 - 飲食紀錄可切換日曆、每日、每週和搜尋。有紀錄的日期可標為已完成。趨勢可挑選指標、範圍、來源，並查看實際統計天數。
-- 健康數據頁提供 Apple 健康交換、身體測量及健檢。身體數據可保留原測量值，也可用選項計算 BMI 和腰臀比。各項健檢保留原單位及參考範圍。
-- 設定可以調整外觀、捷徑名稱、營養目標和餐別。備份、CSV、AI 分析匯出與還原位於「資料與備份」。合併還原會保留具有相同主鍵的本機紀錄，完整覆蓋會先要求兩次確認。
+- 健康數據頁提供 Apple 健康交換、身體測量與測量歷史。身體數據可保留原測量值，也可用選項計算 BMI 和腰臀比。既有健檢資料仍隨備份保留。
+- 設定可以調整外觀、捷徑名稱、營養目標和餐別。備份、CSV、AI 分析匯出與還原位於「資料與備份」。完整備份包含照片，輕量備份省略照片。合併還原會保留相同識別的本機紀錄，完整覆蓋會先要求兩次確認。
 - 照片壓縮為本機 JPEG，長邊上限 1600 px；原檔上限 30 MB。JSON 交換檔上限 10 MB，備份匯入上限 96 MB，單張備份照片上限 5 MB。相簿、HEIC 解碼與剪貼簿支援依裝置及瀏覽器而異。
 - AI 分析資料由使用者下載或複製後自選分享。分析匯出預設只選飲食，照片不包含在分析檔中。完整備份可包含私人照片、備註與所有健康資料。
 - iOS 儲存空間管理、瀏覽器清除網站資料及網址變更都可能造成舊資料無法存取。資料庫沒有 App 層加密。備份提醒在 App 開啟期間顯示。
@@ -34,6 +34,8 @@ npm run preview
 ## iPhone 安裝
 
 用 Safari 開啟部署的 HTTPS 網址 → 分享 → 加入主畫面。從主畫面啟動一次，完成快取。Windows Edge 與 Android Chromium 瀏覽器可在瀏覽器選單找「安裝 App」或「加入主畫面」。
+
+更新前可先在「設定 → 資料與備份」下載完整備份。看到新版本提示時，先儲存正在編輯的內容，再點「更新並重新載入」。沿用原有網址及瀏覽器或已安裝的 App，更新後可繼續使用原本的本機資料。
 
 ## Apple 健康與 AI
 
@@ -47,8 +49,9 @@ npm run preview
 npm run typecheck
 npm run test
 npm run build
-npx playwright install chromium
-npm run test:e2e
+npx playwright install chromium webkit
+npm run test:e2e -- --browser chromium
+npm run test:e2e -- --browser webkit
 ~~~
 
 Playwright 會自行啟動 localhost 正式版預覽。已安裝相容 Edge 時，可用 PowerShell 設定 `$env:PW_CHANNEL='msedge'`。若環境需要將瀏覽器存於專案，可於安裝和執行測試前都設定 `$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $PWD 'work/pw-browsers'`。
@@ -67,10 +70,12 @@ GitHub Pages 設定流程如下。請先備份本機資料，正式開始使用�
 
 GitHub Pages 的網站網址可能公開。使用者在瀏覽器記錄的 IndexedDB 資料不會因而上傳至 GitHub。限制網站存取需要託管平台的存取控制。[Vite 靜態部署指南](https://vite.dev/guide/static-deploy)
 
-## 第二階段操作
+## V2.2 操作重點
 
 - 首頁的四項營養分開顯示，完整營養素可展開；點「設定目標」直接進營養分頁。
 - 手機新增飲食時，儲存固定在上方。相簿附件可在更多資訊中選填。新增的反式脂肪沿用 JSON 鍵 trans_fat。
 - 營養建議使用本機身體測量與成人 Mifflin–St Jeor 公式，亦可選用已確認的 BMR。活動係數用於估算；手錶活動紀錄僅供參考。建議可先編輯再儲存。添加糖參考值與飲食總糖分開記錄。
 - Apple 健康匯入會列出辨識的別名及衝突。靜態能量選項保留為預設關閉。
 - 健檢管理入口已移除；既有健檢與照片仍包含在完整備份中。IndexedDB v3 升級保留所有資料表；舊反式脂肪與添加糖設定維持未知。
+
+完整變更請見 [V2.2 開發紀錄](DEVELOPMENT_LOG.md#v220)。
