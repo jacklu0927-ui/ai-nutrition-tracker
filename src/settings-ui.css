@@ -1,0 +1,76 @@
+.settings-page {max-width:820px;margin-inline:auto}
+.settings-heading {padding-block:var(--space-4);gap:var(--space-1)}
+.settings-back {display:inline-flex;align-items:center;justify-self:start;min-height:44px;gap:var(--space-1);color:var(--forest-muted);font-size:.86rem}
+.settings-back:focus-visible {outline-color:var(--on-forest)}
+.settings-hub .panel h2 {font-size:1rem;margin-bottom:var(--space-1)}
+.settings-hub .panel {padding-block:var(--space-3)}
+.settings-feature {background:linear-gradient(128deg,var(--health-start),var(--health-end))}
+.setting-row {display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);width:100%;min-height:54px;padding:var(--space-2) 0;text-align:start;border:0;border-bottom:1px solid var(--line);background:none;color:var(--text)}
+.setting-row:last-child {border-bottom:0}
+.setting-row:hover {background:color-mix(in srgb,var(--accent-soft) 12%,transparent)}
+.setting-row span {min-width:0;overflow-wrap:anywhere}
+.setting-row small,.shortcut-flow ol,.settings-readings small {display:block;color:var(--muted);font-size:.82rem}
+.setting-row svg {color:var(--accent)}
+.settings-goal-numbers,.settings-energy {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-2);margin:0}
+.settings-hub .settings-goal-numbers {margin-block:var(--space-2)}
+.settings-goal-numbers > div,.settings-energy > div {min-width:0;padding:var(--space-2) var(--space-3);border-radius:var(--radius-control);overflow-wrap:anywhere}
+.settings-goal-numbers > div {border-inline-start:3px solid var(--nutrient);background:color-mix(in srgb,var(--nutrient) var(--nutrient-tint),var(--nutrient-surface))}
+.settings-goal-numbers dt,.settings-energy dt,.settings-energy small {font-size:.8rem;color:var(--tinted-muted)}
+.settings-goal-numbers dd,.settings-energy dd {margin:0;font-size:1.04rem;font-weight:735;font-variant-numeric:tabular-nums}
+.settings-nutrition .settings-goal-numbers {grid-template-columns:repeat(3,minmax(0,1fr))}
+.settings-nutrition .settings-goal-numbers > div:first-child {grid-column:1/-1;padding-block:var(--space-3)}
+.settings-nutrition .settings-goal-numbers > div:first-child dd {font-size:clamp(1.65rem,8vw,2.1rem);line-height:1.2}
+.settings-energy > div {background:var(--soft)}
+.settings-energy > div:last-child {background:color-mix(in srgb,var(--nutrient-calories) var(--nutrient-tint),var(--nutrient-surface))}
+.settings-energy small {display:block;margin-top:var(--space-1)}
+.settings-readings,.settings-secondary-goals {margin:0}
+.settings-readings > div {display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-3);padding:var(--space-2) 0;border-bottom:1px solid var(--line)}
+.settings-readings > div:last-child {border-bottom:0}
+.settings-readings dt {min-width:0;overflow-wrap:anywhere;font-size:.88rem}
+.settings-readings small {margin-top:3px}
+.settings-readings dd {margin:0;flex:none;font-weight:720;font-variant-numeric:tabular-nums}
+.settings-personal-line {margin:0}
+.settings-body-summary {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-2);margin:0}
+.settings-body-summary > div {min-width:0;background:var(--soft);border-radius:var(--radius-control);padding:var(--space-2);overflow-wrap:anywhere}
+.settings-body-summary dt,.settings-body-summary small {font-size:.8rem;color:var(--muted)}
+.settings-body-summary dd {margin:0;font-size:1.08rem;font-weight:735;font-variant-numeric:tabular-nums}
+.settings-body-summary small {font-weight:500}
+.settings-body-edit > div.stack {gap:var(--space-1)}
+.settings-body-edit .button {justify-content:flex-start;text-align:start;font-size:.8rem}
+.settings-preferences :is(.field input,.field select,.field textarea) {font-size:1rem}
+.settings-advanced {border-top:1px solid var(--line)}
+.settings-advanced[open] {border-top:0;padding:0 var(--space-3) var(--space-3);border-radius:var(--radius-control);background:var(--soft)}
+.settings-advanced p {font-size:.88rem}
+.settings-advanced dl {margin:0}
+.settings-advanced dl > div {border-top:1px solid var(--line);padding:var(--space-2) 0}
+.settings-advanced dd {margin:0;color:var(--muted);font-size:.81rem}
+.settings-plans,.appearance-segments {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-2);width:100%}
+.appearance-segments button {justify-content:center;text-align:center;padding-inline:4px}
+.settings-plans .button[aria-pressed=true] {border-color:var(--accent)}
+.settings-save {position:sticky;z-index:2;bottom:0;padding:var(--space-2);background:var(--bg);border:1px solid var(--line);border-radius:var(--radius-control)}
+.settings-save .primary {flex:1}
+.settings-secondary-goals .nutrient-line dd {margin:0;text-align:end;font-variant-numeric:tabular-nums}
+.settings-secondary-goals .nutrient-line dt {overflow-wrap:anywhere;min-width:0}
+.shortcut-flow ol {list-style:decimal;margin:0;padding-inline-start:var(--space-5);line-height:1.65}
+.shortcut-flow li + li {margin-top:var(--space-1)}
+.settings-guide {max-height:none;line-height:1.6}
+.settings-prompt textarea {min-height:14rem}
+.settings-page .field > textarea.code {font-size:1rem}
+.settings-prompt .primary {width:100%}
+.backup-options {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-2)}
+.backup-options .button {min-height:72px;text-align:start;justify-content:flex-start}
+.backup-options small {display:block;font-weight:500;font-size:.74rem;margin-top:3px}
+.backup-file {overflow-wrap:anywhere}
+.backup-file > strong {color:var(--accent-strong)}
+.backup-counts {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-1) var(--space-3);margin:0}
+.backup-counts > div {display:flex;justify-content:space-between;gap:var(--space-1);border-bottom:1px solid var(--line);padding-block:var(--space-1);font-size:.81rem}
+.backup-counts dd {margin:0;font-weight:700;font-variant-numeric:tabular-nums}
+.settings-danger {border-color:var(--alert);background:color-mix(in srgb,var(--rose) 40%,var(--panel))}
+.settings-danger h2 {color:var(--danger)}
+.settings-meals .meal-config {border-bottom:1px solid var(--line);padding-bottom:var(--space-2)}
+@media(max-width:1023px) {
+  .settings-save {bottom:calc(61px + env(safe-area-inset-bottom))}
+}
+@media(pointer:coarse) {
+  .settings-page:has(input:focus,textarea:focus) .settings-save {position:static}
+}

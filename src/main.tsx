@@ -12,6 +12,7 @@ import { Modal } from './ui'
 import './styles.css'
 import './food-ui.css'
 import './analysis-ui.css'
+import './settings-ui.css'
 
 const Trends = lazy(async () => ({default:(await import('./trends')).Trends}))
 const Health = lazy(async () => ({default:(await import('./health')).Health}))
@@ -79,6 +80,7 @@ function App() {
   const library = () => setOverlay({kind:'library'})
   useEffect(() => {
     const hash = (event:HashChangeEvent) => {
+      if (!window.dispatchEvent(new CustomEvent('before-app-route',{detail:event,cancelable:true}))) return
       setPage(currentPage());setRoute(location.hash);setOverlay(undefined)
       const returnTo = nutritionReturn.current
       if (new URL(event.oldURL).hash === '#home/nutrition' && returnTo?.hash === location.hash) {

@@ -1,6 +1,6 @@
 # iOS 捷徑設定
 
-在 iPhone 的「捷徑」App 建立下列兩個捷徑，再於 PWA 的「設定 → 外觀與捷徑」填入完全相同的名稱。PWA 透過 Apple 的捷徑 URL 開啟捷徑，iOS 管理剪貼簿、來源、健康讀寫授權與資料內容。[Apple URL Scheme 指南](https://support.apple.com/guide/shortcuts/apd624386f42/ios)
+在 iPhone 的「捷徑」App 建立下列兩個捷徑，再於 PWA 的「設定 → Apple 健康與捷徑」填入完全相同的名稱。PWA 透過 Apple 的捷徑 URL 開啟捷徑，iOS 管理剪貼簿、來源、健康讀寫授權與資料內容。[Apple URL Scheme 指南](https://support.apple.com/guide/shortcuts/apd624386f42/ios)
 
 動作名稱會隨 iOS 版本和語言改變。下列健康動作、可選樣本型別、權限與結果回傳須在實際 iPhone 上檢查。這個專案提供交換格式、匯入介面及設定步驟。
 
