@@ -190,23 +190,6 @@ it('ignores conflicting and malformed legacy activity sections without blocking 
   expect(batch.body_measurements[0].weight_kg).toBe(65)
 })
 
-it('selects the newest positive measurement independently and preserves legacy manual settings', async () => {
-  const {bodySchema,latestGoalMeasurements,goalBodyOverrides,defaults} = await import('../src/domain')
-  const row = (date:string, values:Record<string,unknown>) => bodySchema.parse({id:date,date,source:'測試',notes:'',calculatedBMI:false,calculatedRatio:false,...values})
-  const prior = row('2026-12-13',{height_cm:172,weight_kg:70,lean_mass_kg:50,bmi:23})
-  const latest = row('2026-12-14',{height_cm:0,weight_kg:69,body_fat_percent:22,bmr_kcal:1500})
-  const selected = latestGoalMeasurements([prior,latest])
-  expect(selected.height_cm?.height_cm).toBe(172)
-  expect(selected.weight_kg?.weight_kg).toBe(69)
-  expect(selected.body_fat_percent?.body_fat_percent).toBe(22)
-  expect(selected.bmi?.bmi).toBe(23)
-  expect(selected.bmr_kcal?.bmr_kcal).toBe(1500)
-  expect(selected.lean_mass_kg?.lean_mass_kg).toBe(50)
-  expect(latestGoalMeasurements([prior]).body_fat_percent).toBeUndefined()
-  expect(goalBodyOverrides({...defaults,height:175})).toEqual({height_cm:175})
-  expect(goalBodyOverrides({...defaults,height:175,bodyOverrides:{}})).toEqual({})
-})
-
 it('uses BMR priority, optional manual TDEE and dated nutrition goals', async () => {
   const {energyEstimate,suggestNutrition,activeGoal} = await import('../src/nutrition-goals')
   const {defaults,bodySchema} = await import('../src/domain')

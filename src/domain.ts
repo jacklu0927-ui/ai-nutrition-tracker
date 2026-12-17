@@ -252,18 +252,9 @@ export const bodyInput = z.object({
 export const bodySchema = bodyInput.extend({ id: z.string().min(1).max(4000), notes: text, calculatedBMI: z.boolean(), calculatedRatio: z.boolean(), recordedAt: stamp.optional() })
 export type Body = z.infer<typeof bodySchema>
 export const isBackfilledMeasurement = (row:Body) => row.recordedAt != null && row.date < localParts(new Date(row.recordedAt)).date
-export function latestGoalMeasurements(rows: Body[]) {
-  const ordered = [...rows].sort((a,b) => b.date.localeCompare(a.date) || (b.time ?? '').localeCompare(a.time ?? ''))
-  return Object.fromEntries(goalBodyKeys.map(key => [key,ordered.find(row => {
-    const reading = row[key]
-    return typeof reading === 'number' && Number.isFinite(reading) && reading > 0
-  })])) as Record<GoalBodyKey,Body|undefined>
-}
 export function goalBodyOverrides(settings: Settings): NonNullable<Settings['bodyOverrides']> {
   if (settings.bodyOverrides) return settings.bodyOverrides
   return {
-    ...(settings.height != null ? {height_cm:settings.height} : {}),
-    ...(settings.weight != null ? {weight_kg:settings.weight} : {}),
     ...(settings.bmr != null ? {bmr_kcal:settings.bmr} : {}),
   }
 }

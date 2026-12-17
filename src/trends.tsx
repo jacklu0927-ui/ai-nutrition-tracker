@@ -11,7 +11,7 @@ import { db, selectDaily } from './db'
 import { Empty, Field, Modal, Notice, RangePicker, type RangePreset } from './ui'
 import { HealthSparkline } from './health-sparkline'
 import { bodyMeasurementIndex,type BodyKey } from './body-changes'
-import { BodyChange } from './body-change-view'
+import { BMIReading,BMIScale,BodyChange } from './body-change-view'
 import { trendAxis } from './trend-axis'
 
 type Metric = Nutrient | typeof bodyKeys[number]
@@ -149,8 +149,9 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
   const analysis = <section className="panel stack trend-analysis" style={{'--metric-tone':metricColor,borderTopColor:metricColor} as CSSProperties}>
         <h2>{display[metric]}</h2>
         {adoptedSources.length > 0 && <small className="muted">採用來源 {adoptedSources.join('、')}</small>}
-        {latest && <div className="trend-latest"><small>最近有效測量 · {latest.row.date}</small><strong>{reading(latest.value)}</strong>
+        {latest && <div className="trend-latest"><small>最近有效測量 · {latest.row.date}</small><strong>{metric === 'bmi' ? <BMIReading value={latest.value} age={settings.age}/> : reading(latest.value)}</strong>
           <BodyChange metric={metric as BodyKey} delta={latest.delta}/>
+          {detailMetric === 'bmi' && <BMIScale value={latest.value} age={settings.age}/>}
         </div>}
         {(mode === 'apple' || mode === 'local') && hasIncomplete && <Notice>{values.length > 0 ? '部分日期的營養資料不完整或完整性未確認。' : '此項營養資料在所選範圍內未填。'}</Notice>}
         {stats.length > 0 && <div className="trend-stat-grid">{stats.map(([label,value],index) => <div key={label} className="trend-stat" data-primary={index === 0}><small>{label}</small><strong>{reading(value,index === 0)}</strong></div>)}

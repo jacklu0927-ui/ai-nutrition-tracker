@@ -1,6 +1,22 @@
 import { ArrowDown,ArrowUp,Minus } from 'lucide-react'
-import { bodyChange,type BodyKey } from './body-changes'
+import { bmiLevel,bmiLevels,bodyChange,displayBMI,type BodyKey } from './body-changes'
 import { isBackfilledMeasurement,type Body } from './domain'
+
+export function BMIReading({value,age}:{value:number|null|undefined;age:number|null}) {
+  const level = bmiLevel(value,age)
+  return <>{displayBMI(value)}{level && <small className="bmi-category" data-tone={level.tone}>{level.label}</small>}</>
+}
+
+export function BMIScale({value,age}:{value:number|null|undefined;age:number|null}) {
+  const level = bmiLevel(value,age)
+  return <section className="stack">
+    {level && <div className="bmi-scale" aria-label="成人 BMI 分級">
+      {bmiLevels.map(item => <span key={item.min} className="bmi-category" data-tone={item.tone}
+        aria-current={item === level ? 'true' : undefined}>{item.label}</span>)}
+    </div>}
+    <small className="muted"><a href="https://www.hpa.gov.tw/Pages/Detail.aspx?nodeid=542&pid=9737">台灣國民健康署成人 BMI 標準</a>。BMI 無法單獨判定整體健康狀況。</small>
+  </section>
+}
 
 export function BodyMeasurementSources({items}:{items:readonly {label:string;row?:Body}[]}) {
   const groups = new Map<string,{row:Body;labels:string[];backfilled:boolean}>()

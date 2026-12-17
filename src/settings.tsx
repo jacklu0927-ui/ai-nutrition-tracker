@@ -1,12 +1,14 @@
+import { bodyMeasurementIndex,effectiveBody,type BodyKey } from './body-changes'
+import { BMIReading } from './body-change-view'
 import { useLiveQuery } from "dexie-react-hooks"
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Copy, Database, Download, Monitor, Moon, Sun, Trash2 } from 'lucide-react'
 import {
   bodyLabels, daysIn, errorText, factors, fmt, fmtAmount, keys, names, now, recent, settingsSchema, supportedHealthSample, today, total, displayUnit, nutrientColor,
-  goalBodyKeys, goalBodyOverrides, latestGoalMeasurements, shortcut, type GoalBodyKey,
+  bodyKeys, goalBodyKeys, goalBodyOverrides, shortcut, type GoalBodyKey,
   type Nutrient, type Range, type Settings,
 } from './domain'
-import { activeGoal, energyEstimate, suggestNutrition } from './nutrition-goals'
+import { activeGoal, suggestNutrition } from './nutrition-goals'
 import { clearDatabase, createBackup, db, DB_VERSION, inspectBackup, markBackup, MAX_BACKUP, restoreBackup } from './db'
 import { clipboardWrite, csv, download, readFile } from './files'
 import { Field, Modal, Notice, NumberField, NutrientFields, RangePicker, Warning, useConfirmation, useSubmit, type Notify } from './ui'
@@ -247,7 +249,9 @@ function AnalysisExport({close,settings,notify}:{close:()=>void,settings:Setting
   </Modal>
 }
 
-function Preferences({settings,notify,section,reference}:{settings:Settings,notify:Notify,section:PreferenceSection,reference?:ReturnType<typeof latestGoalMeasurements>}) {
+const emptyMeasurements = bodyMeasurementIndex([])
+
+function Preferences({settings,notify,section,reference}:{settings:Settings,notify:Notify,section:PreferenceSection,reference?:ReturnType<typeof bodyMeasurementIndex>}) {
   const [edits,setEdits] = useState<Partial<Settings>>({})
   const draft = {...settings,...edits}
   const [guide,setGuide] = useState(false)
@@ -256,12 +260,12 @@ function Preferences({settings,notify,section,reference}:{settings:Settings,noti
     const validated = settingsSchema.parse(candidate)
     await db.transaction('rw',db.userSettings,async () => {
       const current = await db.userSettings.get('settings') ?? settings
-      const personal = {age:validated.age,sex:validated.sex,bodyOverrides:validated.bodyOverrides}
+      const personal = {age:validated.age,sex:validated.sex,bodyOverrides:validated.bodyOverrides,height:validated.height,weight:validated.weight}
       const patch = section === 'appearance' ? {theme:validated.theme}
         : section === 'shortcuts' ? {writeShortcut:validated.writeShortcut,readShortcut:validated.readShortcut}
         : section === 'meals' ? {meals:validated.meals}
         : section === 'profile' ? personal
-        : {...personal,height:validated.height,weight:validated.weight,factor:validated.factor,bmr:validated.bmr,tdee:validated.tdee,plan:validated.plan,goals:validated.goals,addedSugar:validated.addedSugar,notes:validated.notes}
+        : {...personal,factor:validated.factor,bmr:validated.bmr,tdee:validated.tdee,plan:validated.plan,goals:validated.goals,addedSugar:validated.addedSugar,notes:validated.notes}
       const changedGoals = section === 'goals' && (validated.plan !== current.plan || keys.some(key => validated.goals[key] !== current.goals[key]) || validated.addedSugar !== current.addedSugar)
       await db.userSettings.put({...current,...patch,...(changedGoals ? {goalsSince:today()} : {})})
     })
@@ -279,15 +283,19 @@ function Preferences({settings,notify,section,reference}:{settings:Settings,noti
   const hasDraftChanges = Object.entries(edits).some(([key,value]) => JSON.stringify(value) !== JSON.stringify(settings[key as keyof Settings]))
   const exitConfirmation = useSettingsExit(hasDraftChanges || previewEdits != null)
   const overrides = goalBodyOverrides(draft)
-  const reading = (key:GoalBodyKey) => Object.hasOwn(overrides,key) ? overrides[key] ?? null : reference?.[key]?.[key] ?? null
+  const effective = effectiveBody(reference ?? emptyMeasurements,draft,today())
+  const reading = (key:BodyKey) => effective.reading(key).value
+  const setFallback = (key:'height_cm'|'weight_kg',value:number|null) => {
+    patch(key === 'height_cm' ? {height:value} : {weight:value})
+    showSuggestion()
+  }
   const setReading = (key:GoalBodyKey,value:number|null) => patch({bodyOverrides:{...overrides,[key]:value}})
   const restoreReading = (key:GoalBodyKey) => {
     const next = {...overrides}
     delete next[key]
     patch({bodyOverrides:next})
   }
-  const estimate = energyEstimate(draft,reading('height_cm'),reading('weight_kg'),
-    Object.hasOwn(overrides,'bmr_kcal') ? overrides.bmr_kcal ?? null : null, reference?.bmr_kcal)
+  const {estimate} = effective
   const suggested = suggestNutrition(draft.plan,estimate)
   const basis = JSON.stringify([draft.plan,draft.factor,estimate.bmr,estimate.tdee,reading('weight_kg'),reading('height_cm')])
   const preview = suggested && {...suggested,sugar:draft.goals.sugar,...(previewEdits?.basis === basis ? previewEdits.values : {})}
@@ -303,11 +311,13 @@ function Preferences({settings,notify,section,reference}:{settings:Settings,noti
     !reading('weight_kg') ? '體重' : '',
   ].filter(Boolean) : []
   const needsInput = modeNeedsEnergy && !suggested && (estimate.tdee == null || draft.plan === '溫和減脂')
+  function readingSource(key:BodyKey) {
+    const {row,source} = effective.reading(key)
+    return [source ?? (row ? '自動引用' : undefined),row?.date,row?.time,row?.source].filter(Boolean).join(' · ')
+  }
   const sourceGroups = new Map<string,string[]>()
   for (const key of goalBodyKeys) {
-    const row = reference?.[key]
-    const source = Object.hasOwn(overrides,key) && (key !== 'bmr_kcal' || overrides[key] != null)
-      ? '手動設定' : row ? row.date + ' · ' + row.source : '尚無測量紀錄'
+    const source = readingSource(key) || "尚無測量紀錄"
     sourceGroups.set(source,[...(sourceGroups.get(source) ?? []),bodyLabels[key]])
   }
   const saveGoals = useSubmit(async () => {
@@ -360,27 +370,22 @@ function Preferences({settings,notify,section,reference}:{settings:Settings,noti
             ['height_cm','身高','公分'],['weight_kg','體重','公斤'],['body_fat_percent','體脂率','%'],
           ] as const).map(([key,label,unit]) => {
             const value = reading(key)
-            return <div key={key}><dt>{label}</dt><dd>{value == null ? fmt(value,key) : <><span>{fmt(value,key)}</span> <small>{unit}</small></>}</dd></div>
+            const source = effective.reading(key).source
+            return <div key={key}><dt>{label}</dt><dd>{value == null ? fmt(value,key) : <><span>{fmt(value,key)}</span> <small>{unit}</small></>}</dd>{source && <small>{source}</small>}</div>
           })}</dl>
         </div>}
         {section === 'goals' && <details className="settings-advanced"><summary>完整資料與引用來源</summary>
           <dl className="settings-readings">{goalBodyKeys.map(key => {
-            const row = reference?.[key]
-            const manual = Object.hasOwn(overrides,key) && (key !== 'bmr_kcal' || overrides[key] != null)
-            const value = key === 'bmr_kcal' ? estimate.bmr : reading(key)
-            const measurement = key === 'bmr_kcal' ? estimate.measurement : manual ? undefined : row
-            return <div key={key}><dt>{bodyLabels[key]}<small>{manual ? '手動設定' : '自動引用'}{measurement ? ' · ' + measurement.date + ' · ' + measurement.source : key === 'bmr_kcal' && !manual ? ' · ' + estimate.source : ''}</small></dt><dd>{fmt(value,key)}</dd></div>
+            const source = readingSource(key)
+            return <div key={key}><dt>{bodyLabels[key]}{source && <small>{source}</small>}</dt><dd>{key === "bmi" ? <BMIReading value={reading(key)} age={draft.age}/> : fmt(reading(key),key)}</dd></div>
           })}</dl>
           <a className="button" href="#settings/profile">查看個人資料</a>
         </details>}
         {section === 'profile' && <dl className="settings-readings">
           <div><dt>年齡（歲）</dt><dd>{fmt(draft.age,'count')}</dd></div><div><dt>性別</dt><dd>{draft.sex === '未設定' ? '未填寫' : draft.sex}</dd></div>
-          {goalBodyKeys.map(key => {
-            const value = key === 'bmr_kcal' ? estimate.bmr : reading(key)
-            const row = reference?.[key]
-            const source = key === 'bmr_kcal' ? estimate.measurement ? estimate.measurement.date + ' · ' + estimate.measurement.source : estimate.source
-              : Object.hasOwn(overrides,key) ? '手動設定' : row ? row.date + ' · ' + row.source : ''
-            return <div key={key}><dt>{bodyLabels[key]}{source && <small>{source}</small>}</dt><dd>{fmt(value,key)}</dd></div>
+          {bodyKeys.filter(key => goalBodyKeys.some(goalKey => goalKey === key) || reading(key) != null).map(key => {
+            const source = readingSource(key)
+            return <div key={key}><dt>{bodyLabels[key]}{source && <small>{source}</small>}</dt><dd>{key === "bmi" ? <BMIReading value={reading(key)} age={draft.age}/> : fmt(reading(key),key)}</dd></div>
           })}
         </dl>}
         {reference == null && <p className="muted">正在讀取已儲存的身體數據。</p>}
@@ -390,15 +395,18 @@ function Preferences({settings,notify,section,reference}:{settings:Settings,noti
         {section === 'goals' && !editingBody && reference != null && needsInput && missing.length > 0 && <div className="form-grid">
           {missing.includes('成人年齡') && <NumberField label="年齡（歲）" positive value={draft.age} change={age => {patch({age});showSuggestion()}}/>}
           {missing.includes('性別') && <Field label="性別（公式係數）"><select value={draft.sex} onChange={e => {patch({sex:e.target.value as Settings['sex']});showSuggestion()}}><option>未設定</option><option>男</option><option>女</option></select></Field>}
-          {(['height_cm','weight_kg'] as const).filter(key => !reading(key)).map(key => <NumberField key={key} label={bodyLabels[key]} positive value={reading(key)} change={value => editReading(key,value)}/>)}
+          {(['height_cm','weight_kg'] as const).filter(key => !reading(key)).map(key => <NumberField key={key} label={bodyLabels[key]} positive value={reading(key)} change={value => setFallback(key,value)}/>)}
         </div>}
-        {editingBody && <div className="form-grid settings-body-edit">{identityFields}{goalBodyKeys.filter(key => key !== 'bmr_kcal' || section === 'profile').map(key => {
+        {editingBody && <div className="form-grid settings-body-edit">{identityFields}
+          <NumberField label="備用身高（公分）" positive value={draft.height} change={value => setFallback('height_cm',value)}/>
+          <NumberField label="備用體重（公斤）" positive value={draft.weight} change={value => setFallback('weight_kg',value)}/>
+          <details className="settings-advanced"><summary>進階手動覆寫</summary><div className="form-grid">{goalBodyKeys.filter(key => key === 'height_cm' || key === 'weight_kg' || (section === 'profile' && key === 'bmr_kcal') || (key !== 'bmr_kcal' && Object.hasOwn(overrides,key))).map(key => {
           const manual = Object.hasOwn(overrides,key)
           return <div className="stack" key={key}>
-            {manual && <NumberField label={bodyLabels[key]} positive value={reading(key)} change={value => editReading(key,value)}/>}
+            {manual && <NumberField label={bodyLabels[key]} positive value={overrides[key]} change={value => editReading(key,value)}/>}
             <button className="button" type="button" onClick={() => {if (manual) {restoreReading(key);showSuggestion()} else editReading(key,reading(key))}}>{(manual ? '恢復自動引用 ' : '手動設定 ') + bodyLabels[key]}</button>
           </div>
-        })}</div>}
+        })}</div></details></div>}
       </section>
     </>}
     {section === 'goals' && <>
@@ -502,9 +510,8 @@ function AboutPage() {
 export function SettingsPage({settings,notify}: {settings:Settings,notify:Notify}) {
   const route = location.hash.split('/')[1]
   const section = route && Object.hasOwn(sections,route) ? route as Section : undefined
-  const reference = useLiveQuery(async () => latestGoalMeasurements(await db.bodyMeasurements.toArray()),[])
-  const overrides = goalBodyOverrides(settings)
-  const bodyValue = (key:GoalBodyKey) => Object.hasOwn(overrides,key) ? overrides[key] ?? null : reference?.[key]?.[key] ?? null
+  const reference = useLiveQuery(async () => bodyMeasurementIndex(await db.bodyMeasurements.toArray()),[])
+  const bodyValue = (key:GoalBodyKey) => effectiveBody(reference ?? emptyMeasurements,settings,today()).reading(key).value
   const [analysis,setAnalysis] = useState(false)
   const bodyPreview = ([['height_cm','公分'],['weight_kg','公斤'],['body_fat_percent','%']] as const)
     .flatMap(([key,unit]) => {const value = bodyValue(key);return value == null ? [] : [bodyLabels[key].split('（')[0] + ' ' + fmtAmount(value,key,unit)]})

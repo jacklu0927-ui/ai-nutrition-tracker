@@ -1,9 +1,48 @@
 import {expect,it} from 'vitest'
-import {bodyChange,bodyMeasurementIndex} from '../src/body-changes'
-import {bodySchema,type Body} from '../src/domain'
+import {bmiLevel,bodyChange,bodyMeasurementIndex,calculateBMI,displayBMI,effectiveBody} from '../src/body-changes'
+import {bodySchema,defaults,type Body} from '../src/domain'
 
 const row = (id:string,date:string,fields:Partial<Body> = {}) =>
   bodySchema.parse({id,date,source:'體重計',notes:'',calculatedBMI:false,calculatedRatio:false,...fields})
+
+it.each([[18.49,'過輕'],[18.5,'適中'],[23.99,'適中'],[24,'過重'],[26.99,'過重'],[27,'輕度肥胖'],
+  [29.99,'輕度肥胖'],[30,'中度肥胖'],[34.99,'中度肥胖'],[35,'重度肥胖']] as const)('classifies BMI %s as %s', (value,label) => {
+  expect(bmiLevel(value,18)?.label).toBe(label)
+})
+
+it('guards BMI inputs and displays values below a threshold without rounding across it', () => {
+  expect(bmiLevel(24,17)).toBeUndefined()
+  expect(bmiLevel(24,null)).toBeUndefined()
+  expect(bmiLevel(NaN,32)).toBeUndefined()
+  expect(calculateBMI(170,null)).toBeNull()
+  expect(calculateBMI(null,70)).toBeNull()
+  expect(calculateBMI(17.2,70)).toBeNull()
+  expect(calculateBMI(170,Infinity)).toBeNull()
+  expect(displayBMI(23.99)).toBe('23.99')
+  expect(displayBMI(23.999)).toBe('< 24')
+  expect(displayBMI(24)).toBe('24.0')
+})
+
+it('uses independent readings, fallback and explicit overrides without filling history', () => {
+  const first = row('first','2026-12-14',{body_fat_percent:24.2,bmr_kcal:1670})
+  const latest = row('latest','2026-12-15',{weight_kg:79.4,height_cm:0})
+  const future = row('future','2026-12-16',{height_cm:180,weight_kg:77,bmi:25.3})
+  const index = bodyMeasurementIndex([first,latest,future])
+  const settings = {...defaults,age:32,height:172,weight:79}
+  const current = effectiveBody(index,settings,'2026-12-15')
+  expect(current.reading('weight_kg')).toMatchObject({value:79.4,row:latest})
+  expect(current.reading('height_cm')).toEqual({value:172,source:'個人資料備用值'})
+  expect(current.reading('body_fat_percent').row).toBe(first)
+  expect(current.reading('bmi').value).toBeCloseTo(79.4 / 1.72 ** 2)
+  expect(current.reading('bmr_kcal')).toMatchObject({value:1670,row:first})
+  expect(effectiveBody(index,settings,'2026-12-16').reading('bmi')).toMatchObject({value:25.3,row:future})
+  const manual = effectiveBody(index,{...settings,bodyOverrides:{weight_kg:75}},'2026-12-15')
+  expect(manual.reading('weight_kg')).toEqual({value:75,source:'手動覆寫'})
+  const historical = effectiveBody(index,{...settings,bodyOverrides:{weight_kg:75}},'2026-12-15',true)
+  expect(historical.reading('weight_kg').value).toBe(79.4)
+  expect(historical.reading('bmi').value).toBeNull()
+  expect(effectiveBody(index,settings,'2026-12-14',true).reading('weight_kg').value).toBeNull()
+})
 
 it('uses the requested directions, tones, units and display precision', () => {
   expect(bodyChange('weight_kg',79.4-79.2)).toEqual({direction:'up',tone:'red',text:'0.2 公斤'})

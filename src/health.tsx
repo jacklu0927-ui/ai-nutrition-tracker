@@ -8,8 +8,8 @@ import {
 import { db, importHealth, selectDaily } from './db'
 import { DateSwitch, Empty, Field, JsonInput, LocalDateField, Modal, Notice, NumberField, Warning, useConfirmation, useSubmit, type Notify } from './ui'
 import { HealthSparkline } from './health-sparkline'
-import { bodyMeasurementIndex } from './body-changes'
-import { BodyChange,BodyMeasurementSources } from './body-change-view'
+import { bodyMeasurementIndex,effectiveBody } from './body-changes'
+import { BMIReading,BMIScale,BodyChange,BodyMeasurementSources } from './body-change-view'
 
 const round = (n:number) => Math.round(n * 100) / 100
 type BodyKey = typeof bodyKeys[number]
@@ -195,8 +195,8 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
   const last = data?.imports[0]
   const close = () => setModal(undefined)
   const addBody = () => setModal({kind:'body'})
-  const weight = comparisons.latest('weight_kg')
-  const latestWeight = weight?.row
+  const effective = effectiveBody(comparisons,settings,today())
+  const weight = effective.reading('weight_kg')
   const points = (key:BodyKey) => {
     const byDate = new Map<string,{date:string,value:number}>()
     for (const row of bodies) {
@@ -217,7 +217,8 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
   const historyMetric = history === 'all' || history == null ? 'weight_kg' : history
   const historyPoints = points(historyMetric)
   const historyReading = comparisons.latest(historyMetric)
-  const historyLatest = historyReading?.row
+  const bmiSummary = history === 'bmi' ? effective.reading('bmi') : undefined
+  const historyLatest = bmiSummary ? bmiSummary.row : historyReading?.row
   const validHistoryCount = historyRows.filter(row => bodyKeys.some(key => row[key] != null)).length
   const selected = bodies.find(row => row.id === selectedId)
   const changeDate = (day:string) => {setDate(day);setSource('')}
@@ -256,29 +257,28 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
         <section className="stack health-body-composition">
           <div className="between wrap"><h2>身體組成</h2><button className="button primary" onClick={addBody}><Plus size={17}/>新增身體數據</button></div>
           <button className="health-weight" onClick={() => setHistory('weight_kg')}>
-            <span><small>最近有效體重</small><strong>{fmt(latestWeight?.weight_kg,'weight_kg')} {latestWeight && <em>公斤</em>}</strong>
-              <BodyChange metric="weight_kg" delta={weight?.delta}/></span>
+            <span><small>最近有效體重</small><strong>{fmt(weight.value,'weight_kg')} {weight.value != null && <em>公斤</em>}</strong>
+              {weight.source && <small>{weight.source}</small>}<BodyChange metric="weight_kg" delta={weight.delta}/></span>
             <HealthSparkline points={points('weight_kg').slice(-12)}/><ChevronRight size={20}/>
           </button>
           <div className="health-metric-grid">
             {mainBodyMetrics.map((key,index) => {
-              const reading = comparisons.latest(key)
+              const reading = effective.reading(key)
               const row = reading?.row
               return <button key={key} className="body-metric" style={{'--metric-tone':bodyTones[index]} as CSSProperties} onClick={() => setHistory(key)}>
-                <small>{bodyName(key)}{key === 'bmi' && row?.calculatedBMI && ' · 計算值'}</small>
-                <strong>{fmt(row?.[key],key)} {row && <em>{bodyUnit(key)}</em>}</strong>
-                <BodyChange metric={key} delta={reading?.delta}/>
+                <small>{bodyName(key)}</small>
+                <strong>{key === 'bmi' ? <BMIReading value={reading.value} age={settings.age}/> : <>{fmt(reading.value,key)} {reading.value != null && <em>{bodyUnit(key)}</em>}</>}</strong>
+                {reading.source && <small>{reading.source}</small>}<BodyChange metric={key} delta={reading.delta}/>
               </button>
             })}
           </div>
           <BodyMeasurementSources items={(['weight_kg',...mainBodyMetrics,...(extraOpen ? extraBodyMetrics : [])] as const).map(key => ({
-            label:bodyName(key),row:comparisons.latest(key)?.row,
+            label:bodyName(key),row:effective.reading(key).row,
           }))}/>
           <details className="panel analysis-note" open={extraOpen} onToggle={event => setExtraOpen(event.currentTarget.open)}><summary>其他身體指標</summary><div className="health-extra-metrics">
             {extraBodyMetrics.map(key => {
-              const reading = comparisons.latest(key)
-              const row = reading?.row
-              return <button key={key} className="quick-link" onClick={() => setHistory(key)}><span>{bodyName(key)}</span><small>{fmtAmount(row?.[key],key,bodyUnit(key))}<BodyChange metric={key} delta={reading?.delta}/></small><ChevronRight size={16}/></button>
+              const reading = effective.reading(key)
+              return <button key={key} className="quick-link" onClick={() => setHistory(key)}><span>{bodyName(key)}</span><span><small>{fmtAmount(reading.value,key,bodyUnit(key))}{reading.source && ' · ' + reading.source}</small><BodyChange metric={key} delta={reading.delta}/></span><ChevronRight size={16}/></button>
             })}
           </div></details>
         </section>
@@ -293,7 +293,8 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
       <header className="food-page-heading"><h1>{historyLabel}</h1></header>
       <section className="panel metric-highlights history-summary-strip">
         <div className="between wrap"><small>最近有效{bodyName(historyMetric)} · {fmt(validHistoryCount,'count')} 筆有效測量</small><button className="button primary" onClick={addBody}>新增身體數據</button></div>
-        <strong>{fmt(historyReading?.value,historyMetric)} {historyReading && <em>{bodyUnit(historyMetric)}</em>}</strong>
+        {bmiSummary ? <><strong><BMIReading value={bmiSummary.value} age={settings.age}/></strong>{bmiSummary.source && <small>{bmiSummary.source}</small>}<BodyChange metric="bmi" delta={bmiSummary.delta}/><BMIScale value={bmiSummary.value} age={settings.age}/></>
+          : <strong>{fmt(historyReading?.value,historyMetric)} {historyReading && <em>{bodyUnit(historyMetric)}</em>}</strong>}
         {historyLatest && <small>{measurementDate(historyLatest)} · {historyLatest.source}</small>}
         {history !== 'all' && <HealthSparkline points={historyPoints.slice(-30)}/>}
       </section>
@@ -320,7 +321,7 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
       <div className="stack"><header className="food-page-heading"><h1>身體測量詳細資訊</h1><p>{measurementDate(selected)} · {selected.source}</p></header>
         <dl className="panel health-preview-counts">{bodyKeys.filter(key => selected[key] != null).map(key => <div key={key}>
           <dt>{bodyName(key)}{(key === 'bmi' && selected.calculatedBMI || key === 'waist_hip_ratio' && selected.calculatedRatio) && ' · 計算值'}</dt>
-          <dd>{fmtAmount(selected[key],key,bodyUnit(key))} <BodyChange metric={key} delta={comparisons.forRow(selected,key)?.delta}/></dd>
+          <dd>{key === 'bmi' ? <BMIReading value={comparisons.forRow(selected,key)?.value} age={settings.age}/> : fmtAmount(selected[key],key,bodyUnit(key))} <BodyChange metric={key} delta={comparisons.forRow(selected,key)?.delta}/></dd>
         </div>)}</dl>
         {selected.notes && <section className="panel"><h2>備註</h2><p>{selected.notes}</p></section>}
       </div>

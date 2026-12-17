@@ -10,8 +10,8 @@ import { Empty, Field, Modal, Warning, dateLabel, useSubmit } from './ui'
 import { FoodCalendar } from './food-calendar'
 import { FoodList } from './food'
 import { NutritionSummary } from './nutrition-view'
-import { bodyMeasurementIndex } from './body-changes'
-import { BodyChange,BodyMeasurementSources } from './body-change-view'
+import { bodyMeasurementIndex,effectiveBody } from './body-changes'
+import { BMIReading,BodyChange,BodyMeasurementSources } from './body-change-view'
 const MergeFoods = lazy(async () => ({default:(await import('./meals')).MergeFoods}))
 
 const healthSyncTime = new Intl.DateTimeFormat('zh-TW',{
@@ -90,9 +90,10 @@ export function Dashboard({date, calendarToday, change, settings, foods, add, in
     const last = await db.healthImportHistory.orderBy('at').last()
     return {forDate:date, body, last}
   }, [date])
+  const effective = health?.forDate === date ? effectiveBody(health.body,settings,date,date < calendarToday) : undefined
   const bodyCards = (['weight_kg','body_fat_percent','bmi'] as const).map((key,i) => {
-    const reading = health?.forDate === date ? health.body.latest(key) : undefined
-    return {key,label:['最近體重','最近體脂率','BMI'][i], value:reading?.value, unit:['公斤','%',''][i], row:reading?.row,delta:reading?.delta}
+    const reading = effective?.reading(key)
+    return {key,label:['最近體重','最近體脂率','BMI'][i], value:reading?.value, unit:['公斤','%',''][i], row:reading?.row,delta:reading?.delta,source:reading?.source}
   })
   return <>
     <FoodDateHeading title="每日總覽" {...{date,calendarToday,change,foods,settings}}/>
@@ -107,8 +108,9 @@ export function Dashboard({date, calendarToday, change, settings, foods, add, in
         <div className="between"><h2>健康摘要</h2><button className="button plain" onClick={() => navigate("health/update")}>更新資料</button></div>
         <section className="health-summary-body" aria-labelledby="overview-body-heading">
           <h3 id="overview-body-heading">身體測量</h3>
-          <div className="body-summary">{bodyCards.map(({key,label,value,unit,delta}) => <div className="health-tile" key={key}>
-            <small>{label}</small><strong>{fmt(value,key)} {value != null && unit && <em>{unit}</em>}</strong>
+          <div className="body-summary">{bodyCards.map(({key,label,value,unit,delta,source}) => <div className="health-tile" key={key}>
+            <small>{label}</small><strong>{key === 'bmi' ? <BMIReading value={value} age={settings.age}/> : <>{fmt(value,key)} {value != null && unit && <em>{unit}</em>}</>}</strong>
+            {source && <small>{source}</small>}
             <BodyChange metric={key} delta={delta}/>
           </div>)}</div>
           <BodyMeasurementSources items={bodyCards}/>

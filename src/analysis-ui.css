@@ -99,4 +99,15 @@
 .health-extra-metrics .body-change {display:flex;justify-content:flex-end;margin-top:2px}
 .health-tile .body-change {font-size:.76rem}
 .health-tile .body-change[data-tone="neutral"] {color:var(--tinted-muted)}
+.bmi-category[data-tone] {display:inline-block;margin-inline-start:.3em;padding:.08em .38em;border-radius:var(--radius-sm);font-size:.75rem;font-weight:700;line-height:1.5;color:var(--bmi-ink);background:color-mix(in srgb,var(--bmi-ink) 10%,var(--nutrient-surface));white-space:nowrap}
+.bmi-category[data-tone="blue"] {--bmi-ink:#235788}
+.bmi-category[data-tone="green"] {--bmi-ink:#286345}
+.bmi-category[data-tone="orange"] {--bmi-ink:#8a451a}
+.bmi-category[data-tone="red"] {--bmi-ink:#9a353c}
+[data-palette="dark"] .bmi-category[data-tone="blue"] {--bmi-ink:#a4cfff}
+[data-palette="dark"] .bmi-category[data-tone="green"] {--bmi-ink:#a8e0b8}
+[data-palette="dark"] .bmi-category[data-tone="orange"] {--bmi-ink:#ffbc89}
+[data-palette="dark"] .bmi-category[data-tone="red"] {--bmi-ink:#ffb0b4}
+.bmi-scale {display:flex;flex-wrap:wrap;gap:.25rem}
+.bmi-scale [aria-current="true"] {outline:1px solid currentColor}
 .history-related-readings {display:flex;flex-wrap:wrap;gap:2px var(--space-2)}
