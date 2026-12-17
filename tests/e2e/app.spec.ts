@@ -92,9 +92,11 @@ test('同餐食物可匯入成餐點、維護明細與逐筆寫入 Apple 健康'
   await expect(preview.getByRole('button',{name:'分別儲存'})).toHaveAttribute('aria-pressed','true')
   await preview.getByRole('button',{name:'確認匯入 2 筆'}).click()
   await expect(preview).toBeHidden()
-  preview = await ingest({type:'meal',schema_version:1,name:'午間餐盒',date,time:'12:00',meal:'午餐',
+  preview = await ingest({type:'meal',schema_version:1,name:'午間餐盒',date:null,time:'12:00',meal:'午餐',
     foods:[{food:'餐盒豆腐',calories:125.4,protein:8.4,quantity:1,unit:'份',notes:'保留這筆備註'},{food:'餐盒茶',calories:0,protein:null}]})
   await expect(preview.getByRole('button',{name:'合併為一份餐點'})).toHaveAttribute('aria-pressed','true')
+  await expect(preview.getByRole('button',{name:'確認匯入 2 筆'})).toBeDisabled()
+  await preview.getByLabel('日期',{exact:true}).first().fill(date)
   await preview.getByLabel('餐點名稱').fill('午間豆腐餐')
   await preview.getByRole('button',{name:'確認匯入 2 筆'}).click()
   await expect(preview).toBeHidden()
@@ -528,8 +530,11 @@ test('已快取的正式 PWA 可離線重新載入、匯入、修改、匯出和
   await page.reload()
   await expect(page.getByText('這一天還沒有飲食紀錄')).toBeVisible()
   await add(page,'離線測試花椰菜')
+  const offlineDate = (await page.getByRole('button',{name:/選擇日期/}).getAttribute('data-date'))!
   await page.getByRole('button',{name:/匯入 AI 飲食紀錄/}).click()
   await page.getByLabel('貼上 JSON').fill('{"food":"離線測試豆腐","calories":44}')
+  const offlineImport = page.getByRole('dialog',{name:'匯入 AI 飲食紀錄'})
+  await offlineImport.getByLabel('日期',{exact:true}).fill(offlineDate)
   await page.getByRole('button',{name:'確認匯入 1 筆'}).click()
   await page.getByRole('button',{name:/離線測試豆腐/}).click()
   await page.getByRole('button',{name:'編輯',exact:true}).click()
@@ -851,13 +856,21 @@ test('個人資料備用值和 BMI 在首頁及健康頁同步，歷史維持實
 
 test('通用 AI 批次預覽、剪貼簿受限、取消、修正及正式儲存', async ({page}) => {
   await page.setViewportSize({width:390,height:844})
+  const date = '2027-01-01'
+  await page.clock.install({time:new Date('2026-12-31T15:59:00Z')})
   await page.addInitScript(() => Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
     readText: () => Promise.reject(new DOMException('Blocked','NotAllowedError')),
+    writeText: async (text:string) => {sessionStorage.setItem('food-analysis-prompt',text)},
   }}))
   await page.goto('./')
   const open = page.getByRole('button',{name:'匯入 AI 飲食紀錄',exact:true})
   await open.click()
   const dialog = page.getByRole('dialog',{name:'匯入 AI 飲食紀錄'})
+  await dialog.getByText('取得 AI 營養分析提示詞',{exact:true}).click()
+  await expect(dialog.getByLabel('可手動複製的提示詞')).toHaveValue(/2026-12-31 23:59/)
+  await page.clock.fastForward(120000)
+  await dialog.getByRole('button',{name:'複製提示詞',exact:true}).click()
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('food-analysis-prompt'))).toMatch(/2027-01-01 00:0[12]/)
   if (process.env.PW_CAPTURE_AI) await page.screenshot({path:'outputs/ai-food-import-entry.png'})
   await dialog.getByRole('button',{name:'讀取剪貼簿'}).click()
   await expect(dialog.getByRole('alert')).toBeVisible()
@@ -866,10 +879,10 @@ test('通用 AI 批次預覽、剪貼簿受限、取消、修正及正式儲存'
   const fence = String.fromCharCode(96).repeat(3)
   const payload = fence+'json\n'+JSON.stringify([
     {food:'虛構燕麥',calories:100,protein:0,source:'Gemini',estimated:true,notes:'測試備註',advice:'測試建議'},
-    {name:'虛構豆漿',calories:150,source:'Claude',estimated:true,trans_fat:null},
+    {name:'虛構豆漿',date,calories:150,source:'Claude',estimated:true,trans_fat:null},
   ])+'\n'+fence
   await dialog.getByLabel('貼上 JSON').fill(payload)
-  await expect(dialog.getByRole('button',{name:'確認匯入 2 筆'})).toBeVisible()
+  await expect(dialog.getByRole('button',{name:'確認匯入 2 筆'})).toBeDisabled()
   if (process.env.PW_CAPTURE_AI) await page.screenshot({path:'outputs/ai-food-import-preview.png'})
   await dialog.getByLabel('關閉').click()
   await expect(page.getByText('這一天還沒有飲食紀錄')).toBeVisible()
@@ -879,8 +892,9 @@ test('通用 AI 批次預覽、剪貼簿受限、取消、修正及正式儲存'
   await expect(dialog.getByLabel('資料來源').nth(1)).toHaveValue('Claude')
   await expect(dialog.getByLabel('蛋白質（公克）').first()).toHaveValue('0')
   await expect(dialog.getByLabel('反式脂肪（公克）').nth(1)).toHaveValue('')
-  await dialog.getByText('編輯基本資料',{exact:true}).first().click()
   await dialog.getByLabel('食物名稱').first().fill('已修正的虛構燕麥')
+  await expect(dialog.getByLabel('時間（可留空）').first()).toHaveValue('')
+  await dialog.getByLabel('日期',{exact:true}).first().fill(date)
   await dialog.locator('summary').filter({hasText:'備註與飲食建議'}).first().click()
   await dialog.getByLabel('備註').first().fill('已修正備註')
   await dialog.getByRole('button',{name:'確認匯入 2 筆'}).click()
@@ -889,6 +903,9 @@ test('通用 AI 批次預覽、剪貼簿受限、取消、修正及正式儲存'
   await page.getByRole('button',{name:/已修正的虛構燕麥/}).click()
   await expect(page.getByText(/已修正備註/)).toBeVisible()
   await expect(page.getByText(/Gemini/)).toBeVisible()
+  await expect(page.getByRole('dialog').getByText(/時間未填 · 未指定餐別/)).toBeVisible()
+  await page.getByRole('button',{name:'編輯',exact:true}).click()
+  await expect(page.getByLabel('時間（可留空）')).toHaveValue('')
 })
 
 test('首頁共用日曆同步日期、營養與飲食標記，涵蓋台灣午夜及跨年', async ({page}) => {

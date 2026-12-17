@@ -2,12 +2,12 @@ import { useEffect, useId, useState, type CSSProperties, type FormEvent } from '
 import { useLiveQuery } from 'dexie-react-hooks'
 import { ArrowRight, Bookmark, Utensils } from 'lucide-react'
 import {
-  applePayload, unitLabel, duplicate, empty, errorText, fmt, foodSchema, id, keys, names, newFood, now, nutrientColor,
-  nutrition, parseFood, scale, shortcut, sources, states, templateSchema, today, displayUnit, total, fmtAmount,
+  applePayload, unitLabel, possibleFoodImportDuplicate, empty, errorText, fmt, foodSchema, id, keys, names, newFood, now, nutrientColor,
+  nutrition, previewFoodImport, type FoodImportDraft, scale, shortcut, sources, states, templateSchema, today, validDate, displayUnit, total, fmtAmount,
   type Food, type Settings, type Template,
 } from './domain'
 import { db, deleteWithPhoto, photoBlob, recordExport, saveFoodBatch, saveWithPhoto } from './db'
-import importPrompt from "../CHATGPT_IMPORT_PROMPT.md?raw"
+import { foodPrompt } from './food-prompt'
 import { clipboardWrite } from './files'
 import { Empty, Field, JsonInput, Modal, Notice, NumberField, NutrientFields, PhotoField, Warning, useConfirmation, useSubmit, type Notify } from './ui'
 import { FoodNutrition } from './nutrition-view'
@@ -25,12 +25,12 @@ function revealInvalidFoodField(event:FormEvent<HTMLFormElement>) {
   if (!(event.target instanceof HTMLElement)) return
   for (let region = event.target.closest('details'); region; region = region.parentElement?.closest('details') ?? null) region.open = true
 }
-function FoodBasics({food,settings,change,grouped}: {food:Food,settings:Settings,change:(patch:Partial<Food>)=>void,grouped?:boolean}) {
+function FoodBasics({food,settings,change,grouped}: {food:FoodImportDraft,settings:Settings,change:(patch:Partial<Food>)=>void,grouped?:boolean}) {
   return <>
     <Field label="食物名稱"><input required maxLength={160} value={food.food} onChange={e => change({food:e.target.value})} placeholder="例如：無糖豆漿"/></Field>
     <div className="form-grid food-basic-fields">
       <Field label="日期"><span className="food-date-input"><span aria-hidden="true">{food.date ? food.date.replaceAll('-','/') : '選擇日期'}</span>
-        <input aria-label="日期" required disabled={grouped} type="date" value={food.date} onClick={e => {try {e.currentTarget.showPicker?.()} catch { /* native picker */ }}} onChange={e => change({date:e.target.value})}/>
+        <input aria-label="日期" required disabled={grouped} type="date" value={food.date ?? ''} onClick={e => {try {e.currentTarget.showPicker?.()} catch { /* native picker */ }}} onChange={e => change({date:e.target.value})}/>
       </span></Field>
       <Field label="時間（可留空）"><span className="food-date-input"><span aria-hidden="true">{food.time ?? '選擇時間'}</span>
         <input aria-label="時間（可留空）" type="time" value={food.time ?? ''} onClick={e => {try {e.currentTarget.showPicker?.()} catch { /* native picker */ }}} onChange={e => change({time:e.target.value || null})}/>
@@ -87,21 +87,28 @@ export function FoodEditor({initial, settings, close, notify, persisted = false,
 export function FoodImport({settings, close, notify}:Common) {
   const [raw, setRaw] = useState('')
   const [problem, setProblem] = useState('')
-  const [rows, setRows] = useState<Food[]>([])
+  const [rows, setRows] = useState<FoodImportDraft[]>([])
+  const [promptText,setPromptText] = useState(foodPrompt)
   const [pending,setPending] = useState(false)
   const [copied,setCopied] = useState(false)
   const [allow, setAllow] = useState(false)
   const [merge,setMerge] = useState(false)
   const [mealName,setMealName] = useState('')
   const existing = useLiveQuery(() => db.foodEntries.toArray(), [], [])
-  const suspect = rows.map((row, index) => [...existing, ...rows.slice(0, index)].some(r => duplicate(row,r)))
+  const missingDate = rows.some(row => !validDate.safeParse(row.date).success)
+  const suspect = rows.map((row,index) => {
+    if (!row.date) return false
+    const current = {...row,date:row.date}
+    return existing.some(prior => possibleFoodImportDuplicate(current,prior)) ||
+      rows.slice(0,index).some(prior => prior.date != null && possibleFoodImportDuplicate(current,{...prior,date:prior.date}))
+  })
   useEffect(() => {
     if (!pending) return
     const timer = window.setTimeout(() => {
       setPending(false)
       if (!raw.trim()) return
       try {
-        const next = parseFood(raw)
+        const next = previewFoodImport(raw)
         setRows(next);setAllow(false);setMerge(!!next[0].mealGroup);setMealName(next[0].mealGroup?.name ?? '')
       }
       catch (error) {setProblem(errorText(error))}
@@ -109,12 +116,13 @@ export function FoodImport({settings, close, notify}:Common) {
     return () => window.clearTimeout(timer)
   },[pending,raw])
   const submit = useSubmit(async () => {
+    if (missingDate) throw Error('請先選擇每筆紀錄的日期。')
     if (merge && rows.some(row => row.date !== rows[0].date || row.meal !== rows[0].meal)) {
       throw Error('合併的食物必須屬於同一天、同餐別。請調整明細或分別儲存。')
     }
     const time = rows[0].mealGroup ? rows[0].mealGroup.time : rows.find(row => row.time)?.time ?? null
     const mealGroup = merge ? {id:id(),name:mealName,time} : undefined
-    const reopened = await saveFoodBatch(rows.map(row => ({...row,mealGroup})), allow)
+    const reopened = await saveFoodBatch(rows.map(row => foodSchema.parse({...row,mealGroup})), allow)
     notify('已匯入 ' + rows.length + ' 筆飲食' + (reopened ? '，請重新確認受影響日期的飲食紀錄。' : ''))
     close()
   })
@@ -131,9 +139,9 @@ export function FoodImport({settings, close, notify}:Common) {
           {pending && <p role="status" className="muted">正在驗證資料</p>}
           <Warning message={problem}/>
         </section>
-        <details className="panel food-disclosure"><summary>取得 AI 營養分析提示詞</summary>
-          <button className="button" type="button" onClick={async () => {try {await clipboardWrite(importPrompt);setCopied(true);setProblem('')} catch (error) {setProblem(errorText(error))}}}>{copied ? '已複製提示詞' : '複製提示詞'}</button>
-          <Field label="可手動複製的提示詞"><textarea className="code" readOnly value={importPrompt} rows={8}/></Field>
+        <details className="panel food-disclosure" onToggle={event => {if (event.currentTarget.open) setPromptText(foodPrompt())}}><summary>取得 AI 營養分析提示詞</summary>
+          <button className="button" type="button" onClick={async () => {const content = foodPrompt();setPromptText(content);try {await clipboardWrite(content);setCopied(true);setProblem('')} catch (error) {setProblem(errorText(error))}}}>{copied ? '已複製提示詞' : '複製提示詞'}</button>
+          <Field label="可手動複製的提示詞"><textarea className="code" readOnly value={promptText} rows={8}/></Field>
         </details>
       </> : <form className="stack" onSubmit={submit.submit} onInvalidCapture={revealInvalidFoodField}>
         <div className="import-review between wrap">
@@ -148,14 +156,21 @@ export function FoodImport({settings, close, notify}:Common) {
           {merge && <Field label="餐點名稱"><input required maxLength={160} value={mealName} onChange={event => setMealName(event.target.value)}/></Field>}
         </section>}
         {rows.map((row, i) => {
-          const change = (patch:Partial<Food>) => {setRows(previous => previous.map((r,j) => i === j ? {...r,...patch} : r));setAllow(false)}
+          const change = (patch:Partial<Food>) => {
+            setRows(previous => previous.map((r,j) => {
+              if (i === j) return {...r,...patch,date:patch.date === undefined ? r.date : patch.date || null}
+              if (merge && row.mealGroup && patch.date && !r.date) return {...r,date:patch.date}
+              return r
+            }))
+            setAllow(false)
+          }
           return <section className="panel stack import-item" key={row.id}>
             <header className="import-item-heading"><small>第 {i + 1} 筆</small><h3>{row.food || '食物名稱未填'}</h3>
-              <p className="muted">{[row.date,row.time,row.meal || '未指定餐別',row.quantity == null ? null : fmt(row.quantity) + ' ' + unitLabel(row.unit),row.source].filter(Boolean).join(' · ')}</p>
+              <p className="muted">{[row.date ?? '日期待確認',row.time,row.meal || '未指定餐別',row.quantity == null ? null : fmt(row.quantity) + ' ' + unitLabel(row.unit),row.source].filter(Boolean).join(' · ')}</p>
             </header>
             <FoodPreviewMetrics food={row}/>
-            {suspect[i] && <Warning message="發現可能重複的紀錄。"/>}
-            <details className="food-disclosure import-edit"><summary>編輯基本資料</summary><div className="stack">
+            {suspect[i] && <Warning message="發現可能重複的紀錄。若是修正已儲存的內容，請編輯原紀錄。"/>}
+            <details className="food-disclosure import-edit" open={!row.date || undefined}><summary>編輯基本資料</summary><div className="stack">
               <FoodBasics food={row} {...{settings,change}}/>
               <FoodSource value={row.source} change={source => change({source})}/>
               <label className="check"><input type="checkbox" checked={row.estimated} onChange={e => change({estimated:e.target.checked})}/>營養數值為估算</label>
@@ -165,8 +180,9 @@ export function FoodImport({settings, close, notify}:Common) {
           </section>
         })}
         {suspect.some(Boolean) && <label className="check"><input type="checkbox" checked={allow} onChange={e => setAllow(e.target.checked)}/>確認可能重複的資料確實另有食用</label>}
+        {missingDate && <Notice>請為日期待確認的紀錄選擇用餐日期。</Notice>}
         <Warning message={submit.error}/>
-        <div className="import-save"><button className="button primary food-full-action" disabled={submit.busy || (suspect.some(Boolean) && !allow)}>確認匯入 {fmt(rows.length,'count')} 筆</button></div>
+        <div className="import-save"><button className="button primary food-full-action" disabled={submit.busy || missingDate || (suspect.some(Boolean) && !allow)}>確認匯入 {fmt(rows.length,'count')} 筆</button></div>
       </form>}
     </div>
   </Modal>

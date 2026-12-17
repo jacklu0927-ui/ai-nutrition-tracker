@@ -226,6 +226,13 @@ it('整批匯入碰到重複時回滾，經確認後可另存一筆', async () =
   expect(await db.foodEntries.count()).toBe(2)
   expect(await db.importHistory.count()).toBe(1)
 })
+it('同日期與餐別的修正匯入須確認，原紀錄與未知時間保持原值', async () => {
+  const original = parseFood('{"food":"便當","date":"2026-12-14","calories":100}')
+  const correction = parseFood('{"food":"便當","date":"2026-12-14","calories":90}')
+  await saveFoodBatch(original,false,db)
+  await expect(saveFoodBatch(correction,false,db)).rejects.toThrow('重複')
+  expect(await db.foodEntries.toArray()).toMatchObject([{calories:100,time:null,meal:''}])
+})
 it('匯入只重設受影響的完成日期，備份及還原保留每日狀態', async () => {
   const affected = '2026-12-14', historical = '2026-12-13'
   await db.dailyStatuses.bulkAdd([{date:affected,completed:true},{date:historical,completed:true}])

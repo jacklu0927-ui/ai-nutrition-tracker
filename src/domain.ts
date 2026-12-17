@@ -87,21 +87,28 @@ export function readJson(text: string, limit = 10 * 1024 * 1024): unknown {
   const clean = text.trim().replace(/^(\x60{3,}|~{3,})(?:json)?\s*([\s\S]*?)\s*\1$/i, '$2')
   try { return JSON.parse(clean) } catch { throw Error('JSON 格式無法解析') }
 }
-export function parseFood(raw: string, fallbackDate = today()): Food[] {
+export type FoodImportDraft = Omit<Food,'date'> & {date:string|null}
+
+export function previewFoodImport(raw: string): FoodImportDraft[] {
   let json: unknown
   try {json = readJson(raw)} catch (error) {
     if (error instanceof Error && error.message === 'JSON 格式無法解析') throw Error('JSON 語法錯誤，請檢查引號、逗號與括號，或重新複製完整的 JSON。')
     throw error
   }
-  let group:MealPlacement|undefined
+  let group:MealGroup|undefined
+  let groupDate:string|null = null
+  let groupMeal:string|undefined
   if (json && typeof json === 'object' && 'type' in json && json.type === 'meal') {
     const envelope = mealPlacementSchema.omit({id:true}).extend({
-      schema_version:z.literal(1).optional(),foods:z.array(z.record(z.string(),z.unknown())).min(1).max(2000),
+      schema_version:z.literal(1).optional(),date:validDate.nullish(),time:validTime.nullish(),
+      meal:z.string().trim().max(160).nullish(),foods:z.array(z.record(z.string(),z.unknown())).min(1).max(2000),
     }).safeParse(json)
-    if (!envelope.success) throw Error('餐點格式錯誤，請確認餐點名稱、日期（YYYY-MM-DD）、時間（HH:mm 或 null）、餐別及 foods 食物明細。')
+    if (!envelope.success) throw Error('餐點格式錯誤。請確認餐點名稱及 foods 食物明細。日期用 YYYY-MM-DD，時間用 HH:mm，未確定可填 null。')
     const {foods,date,meal,time,name} = envelope.data
-    group = {id:id(),name,date,meal,time}
-    json = foods.map(food => ({time,...food,date:food.date ?? date,meal:food.meal ?? meal}))
+    group = {id:id(),name,time:time ?? null}
+    groupDate = date ?? null
+    groupMeal = meal ?? undefined
+    json = foods.map(food => ({time:time ?? undefined,...food,date:food.date ?? date,meal:food.meal ?? meal}))
   }
   const rows = Array.isArray(json) ? json : [json]
   if (!rows.length || rows.length > 2000 || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row))) {
@@ -124,7 +131,7 @@ export function parseFood(raw: string, fallbackDate = today()): Food[] {
     throw Error(messages.join(' '))
   }
   const foods = input.data.map(item => {
-    let date = fallbackDate
+    let date:string|null = null
     let time: string | null = null
     if (item.date?.includes('T')) {
       const hasOffset = /(?:Z|[+-]\d{2}:\d{2})$/.test(item.date)
@@ -133,21 +140,33 @@ export function parseFood(raw: string, fallbackDate = today()): Food[] {
       time = parsed.time
     } else if (item.date) date = item.date
     const source = item.source ?? 'AI 估算'
-    return foodSchema.parse({ ...newFood(date, ''), ...nutrition.parse(item), externalId: item.id ?? null,
+    const {date:_,...defaults} = newFood('', '')
+    return { ...defaults, ...nutrition.parse(item), date, externalId: item.id ?? null,
       food: item.food ?? item.name, meal: item.meal, time: item.time === undefined ? time : item.time,
       quantity: item.quantity ?? null, unit: item.unit ?? '', source, estimated: item.estimated ?? (source === 'AI 估算' || source.includes('估算')),
-      notes: item.notes ?? '', advice: item.advice ?? '', mealGroup:group && mealGroupSchema.parse(group) })
+      notes: item.notes ?? '', advice: item.advice ?? '', mealGroup:group }
   })
-  if (group && foods.some(food => food.date !== group.date || food.meal !== group.meal)) {
+  if (group && (new Set(foods.flatMap(food => food.date == null ? [] : [food.date])).size > 1 ||
+    new Set(foods.map(food => food.meal ?? '')).size > 1 ||
+    foods.some(food => (groupDate != null && food.date !== groupDate) || (groupMeal != null && food.meal !== groupMeal)))) {
     throw Error('同一份餐點的食物必須屬於相同日期和餐別。')
   }
-  return foods
+  const draftSchema = foodSchema.extend({date:validDate.nullable()})
+  return foods.map(food => draftSchema.parse(food))
+}
+
+export function parseFood(raw: string, fallbackDate = today()): Food[] {
+  return previewFoodImport(raw).map(food => foodSchema.parse({...food,date:food.date ?? fallbackDate}))
 }
 export function fingerprint(food: Food) {
   return JSON.stringify([food.date, food.time, food.food.normalize('NFKC').trim().toLowerCase(), food.meal, food.quantity, food.unit.normalize('NFKC').trim().toLowerCase(), keys.map(k => food[k])])
 }
 export function duplicate(a: Food, b: Food) {
   return !!(a.externalId && (a.externalId === b.externalId || a.externalId === b.id)) || a.id === b.id || fingerprint(a) === fingerprint(b)
+}
+export function possibleFoodImportDuplicate(a:Food,b:Food) {
+  return duplicate(a,b) || (a.date === b.date && a.time === b.time && a.meal === b.meal &&
+    a.food.normalize('NFKC').trim().toLowerCase() === b.food.normalize('NFKC').trim().toLowerCase())
 }
 export function total(rows: Partial<Nutrition>[]): Nutrition {
   return Object.fromEntries(keys.map(key => {

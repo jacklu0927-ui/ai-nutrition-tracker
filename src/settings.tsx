@@ -15,7 +15,7 @@ import { Field, Modal, Notice, NumberField, NutrientFields, RangePicker, Warning
 import { version } from '../package.json'
 import shortcutGuide from '../IOS_SHORTCUTS_SETUP.md?raw'
 import analysisPrompt from '../CHATGPT_ANALYSIS_PROMPT.md?raw'
-import importPrompt from '../CHATGPT_IMPORT_PROMPT.md?raw'
+import { foodPrompt } from './food-prompt'
 
 const sections = {
   profile:'個人資料', goals:'營養目標', appearance:'外觀', meals:'餐別',
@@ -480,16 +480,19 @@ function PromptPage() {
   const [prompt,setPrompt] = useState<'food'|'history'>('food')
   const [feedback,setFeedback] = useState('')
   const [problem,setProblem] = useState('')
-  const content = prompt === 'food' ? importPrompt : analysisPrompt
+  const [foodText,setFoodText] = useState(foodPrompt)
+  const content = prompt === 'food' ? foodText : analysisPrompt
   return <section className="panel stack settings-prompt">
     <div className="segments" aria-label="提示詞類型">
       {([['food','單筆飲食分析'],['history','歷史紀錄分析']] as const).map(([key,label]) =>
-        <button key={key} type="button" aria-pressed={prompt === key} onClick={() => {setPrompt(key);setFeedback('');setProblem('')}}>{label}</button>)}
+        <button key={key} type="button" aria-pressed={prompt === key} onClick={() => {setPrompt(key);if (key === 'food') setFoodText(foodPrompt());setFeedback('');setProblem('')}}>{label}</button>)}
     </div>
     <p className="muted">{prompt === 'food' ? '貼到能輸出 JSON 的 AI 服務，附上餐點或食品標示，取得結果後再匯入飲食紀錄。' : '搭配「資料與備份」匯出的飲食或健康紀錄，交由相容的 AI 服務分析。'}</p>
     <button className="button primary" onClick={async () => {
       setProblem('');setFeedback('')
-      try {await clipboardWrite(content);setFeedback('已複製提示詞')}
+      const text = prompt === 'food' ? foodPrompt() : content
+      if (prompt === 'food') setFoodText(text)
+      try {await clipboardWrite(text);setFeedback('已複製提示詞')}
       catch {setProblem('剪貼簿暫不可用。可長按下方文字，手動選取及複製。')}
     }}><Copy size={17}/>複製提示詞</button>
     {feedback && <p className="notice" role="status">{feedback}</p>}

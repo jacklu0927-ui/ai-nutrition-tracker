@@ -1,7 +1,7 @@
 import Dexie, { type Table } from 'dexie'
 import { z } from 'zod'
 import {
-  activityRow, bodyKeys, bodySchema, dbPhotoSchema, defaults, duplicate, foodSchema, id, appleKeys, labSchema,
+  activityRow, bodyKeys, bodySchema, dbPhotoSchema, defaults, possibleFoodImportDuplicate, foodSchema, id, appleKeys, labSchema,
   mealGroupSchema, mealPlacementSchema, now, rangeSchema, readJson, sampleSchema, settingsSchema, stamp, states, supportedHealthSample, statusSchema, templateSchema, nutritionRow,
   type Body, type Food, type HealthImport, type Lab, type Settings, type Template, type Range, type MealPlacement,
 } from './domain'
@@ -148,7 +148,7 @@ export async function saveFoodBatch(rows: Food[], allowDuplicates: boolean, data
     const groupIds = new Map<string,string>()
     const accepted: Food[] = []
     for (const row of validated) {
-      if (!allowDuplicates && [...all, ...accepted].some(other => duplicate(row, other))) {
+      if (!allowDuplicates && [...all, ...accepted].some(other => possibleFoodImportDuplicate(row, other))) {
         throw Error('發現可能重複的紀錄，請確認後再匯入')
       }
       if (row.mealGroup && !groupIds.has(row.mealGroup.id)) groupIds.set(row.mealGroup.id,id())

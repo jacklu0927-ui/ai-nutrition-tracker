@@ -1,5 +1,28 @@
 import { describe, expect, it } from 'vitest'
-import { applePayload, daysIn, duplicate, energy, fmt, fmtAmount, localParts, newFood, parseFood, parseHealth, scale, shift, total } from '../src/domain'
+import { applePayload, daysIn, duplicate, energy, fmt, fmtAmount, localParts, newFood, parseFood, parseHealth, previewFoodImport, scale, shift, total } from '../src/domain'
+import { foodPrompt } from '../src/food-prompt'
+
+it('refreshes prompt dates on Taiwan midnight and parses every embedded JSON example', () => {
+  const before = foodPrompt(new Date('2026-12-31T15:59:00Z'))
+  const after = foodPrompt(new Date('2026-12-31T16:00:00Z'))
+  expect(before).toContain('2026-12-31 23:59')
+  expect(after).toContain('2027-01-01 00:00')
+  const blocks = [...after.matchAll(/~~~json\s*([\s\S]*?)~~~/g)]
+  expect(blocks).toHaveLength(3)
+  const [single,list,meal] = blocks.map(([,json]) => previewFoodImport(json))
+  expect(single).toMatchObject([{date:'2027-01-01',time:null,meal:'',quantity:150,calories:60,protein:5,trans_fat:0,saturated_fat:null,sodium:40}])
+  expect(list.map(food => [food.date,food.time,food.meal])).toEqual([[null,null,''],[null,null,'']])
+  expect(meal).toMatchObject([{date:'2027-01-01',meal:'午餐',time:null,mealGroup:{name:'雞腿便當'}},{date:'2027-01-01',meal:'午餐',time:null}])
+})
+
+it('preserves explicit dates, optional meal metadata and a legacy offset timestamp in previews', () => {
+  const [explicit,missing,offset] = previewFoodImport('[{"food":"甲","date":"2026-12-30"},{"food":"乙","time":null},{"name":"丙","date":"2026-12-31T16:10:00Z"}]')
+  expect(explicit).toMatchObject({date:'2026-12-30',time:null,meal:''})
+  expect(missing).toMatchObject({date:null,time:null,meal:''})
+  expect(offset).toMatchObject({date:'2027-01-01',time:'00:10',meal:''})
+  const group = previewFoodImport('{"type":"meal","name":"待確認餐","foods":[{"food":"甲"},{"food":"乙"}]}')
+  expect(group).toMatchObject([{date:null,time:null,meal:''},{date:null,time:null,meal:''}])
+})
 
 it('formats readings by metric without changing the precision of totals or averages', () => {
   expect(fmtAmount(79.40000000000001,'weight_kg','公斤')).toBe('79.4 公斤')
