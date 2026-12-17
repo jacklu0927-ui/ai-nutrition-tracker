@@ -114,7 +114,7 @@ export function FoodImport({settings, close, notify}:Common) {
   const phase = rows.length === 0 ? 0 : submit.busy ? 2 : 1
   return <AIImportLayout title="匯入 AI 飲食紀錄" phase={phase} close={close}>
       {rows.length === 0 ? <AIImportInput raw={raw} setRaw={setRaw} parse={previewFoodImport} prompt={foodPrompt}
-        instruction="將指令與餐點照片、營養標示或文字傳給相容 AI。"
+        instruction="將指令與餐點資料傳給 AI。可補充烹調方式、實際食用份量及未食用的部分，讓營養估算更準確。"
         accept={next => {setRows(next);setAllow(false);setMerge(!!next[0].mealGroup);setMealName(next[0].mealGroup?.name ?? '')}}/> : <form className="stack" onSubmit={submit.submit} onInvalidCapture={revealInvalidFoodField}>
         <div className="import-review between wrap">
           <div><h2>預覽 {fmt(rows.length,'count')} 筆飲食</h2>{duplicateCount > 0 && !allow && <p className="muted">{fmt(duplicateCount,'count')} 筆待確認重複</p>}</div>

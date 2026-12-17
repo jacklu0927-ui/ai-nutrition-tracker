@@ -855,7 +855,8 @@ test('個人資料備用值和 BMI 在首頁及健康頁同步，歷史維持實
 })
 
 test('通用 AI 批次預覽、剪貼簿受限、取消、修正及正式儲存', async ({page}) => {
-  await page.setViewportSize({width:390,height:844})
+  await page.setViewportSize({width:375,height:812})
+  await page.emulateMedia({colorScheme:'dark'})
   const date = '2027-01-01'
   await page.clock.install({time:new Date('2026-12-31T15:59:00Z')})
   await page.addInitScript(() => Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
@@ -866,11 +867,19 @@ test('通用 AI 批次預覽、剪貼簿受限、取消、修正及正式儲存'
   const open = page.getByRole('button',{name:'匯入 AI 飲食紀錄',exact:true})
   await open.click()
   const dialog = page.getByRole('dialog',{name:'匯入 AI 飲食紀錄'})
+  await expect(page.locator('html')).toHaveAttribute('data-palette','dark')
+  await expect(dialog.getByText('可補充烹調方式、實際食用份量及未食用的部分，讓營養估算更準確。')).toBeVisible()
+  expect(await dialog.evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(375)
   await dialog.getByText('查看完整指令',{exact:true}).click()
   await expect(dialog.getByLabel('可手動複製的提示詞')).toHaveValue(/2026-12-31 23:59/)
   await page.clock.fastForward(120000)
   await dialog.getByRole('button',{name:'複製 AI 指令',exact:true}).click()
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('food-analysis-prompt'))).toMatch(/2027-01-01 00:0[12]/)
+  const copied = (await page.evaluate(() => sessionStorage.getItem('food-analysis-prompt')) ?? '').replaceAll('\r','')
+  const reference = copied.match(/2027-01-01 (00:0[12])/)?.[1] ?? ''
+  const source = (await readFile('CHATGPT_IMPORT_PROMPT.md','utf8')).replace(/^\uFEFF/,'').replaceAll('\r','')
+  expect(copied).toBe(source.replaceAll('{{TAIPEI_DATE}}',date).replaceAll('{{TAIPEI_TIME}}',reference))
+  await expect(dialog.getByLabel('可手動複製的提示詞')).toHaveValue(copied)
   if (process.env.PW_CAPTURE_AI) await page.screenshot({path:'outputs/ai-food-import-entry.png'})
   await dialog.getByRole('button',{name:'讀取剪貼簿'}).click()
   await expect(dialog.getByRole('alert')).toBeVisible()

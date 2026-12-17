@@ -27,11 +27,18 @@ it('refreshes prompt dates on Taiwan midnight and parses every embedded JSON exa
   expect(before).toContain('2026-12-31 23:59')
   expect(after).toContain('2027-01-01 00:00')
   const blocks = [...after.matchAll(/~~~json\s*([\s\S]*?)~~~/g)]
-  expect(blocks).toHaveLength(3)
-  const [single,list,meal] = blocks.map(([,json]) => previewFoodImport(json))
-  expect(single).toMatchObject([{date:'2027-01-01',time:null,meal:'',quantity:150,calories:60,protein:5,trans_fat:0,saturated_fat:null,sodium:40}])
+  expect(blocks).toHaveLength(4)
+  const [single,list,meal,correction] = blocks.map(([,json]) => previewFoodImport(json))
+  expect(single).toMatchObject([{date:'2027-01-01',time:null,meal:'',quantity:150,calories:60,protein:5,trans_fat:0,fiber:null,sugar:1,sodium:40,estimated:true,source:'包裝營養標示＋AI 估算'}])
   expect(list.map(food => [food.date,food.time,food.meal])).toEqual([[null,null,''],[null,null,'']])
+  expect(list).toMatchObject([{calories:0,protein:0,sodium:null},{calories:72,sugar:0.2,fiber:0}])
+  expect(meal).toHaveLength(2)
   expect(meal).toMatchObject([{date:'2027-01-01',meal:'午餐',time:null,mealGroup:{name:'雞腿便當'}},{date:'2027-01-01',meal:'午餐',time:null}])
+  expect(total(meal).calories).toBe(320)
+  expect(correction).toMatchObject([{
+    food:single[0].food,date:single[0].date,time:null,quantity:75,calories:30,protein:2.5,trans_fat:0,
+    fiber:null,sugar:0.5,sodium:20,source:single[0].source,estimated:true,advice:'請編輯 App 的原紀錄，重新匯入不會覆寫。',
+  }])
 })
 
 it('preserves explicit dates, optional meal metadata and a legacy offset timestamp in previews', () => {

@@ -4,10 +4,12 @@
 
 ## 辨識、份量與營養
 
-- 可同時看多張餐點、包裝或標示照片。同一餐點的不同角度只算一次；不同食物分列。飲料依已知容量、甜度及配料估算，不猜品牌或配方。
-- 優先使用可辨讀的實際標示，先確認營養數值的基準是每份、每 100 公克／毫升，還是整包裝。將基準值乘以實際食用量與該基準份量的比值。例如標示每份 300 毫升含 120 大卡，喝半份就記 150 毫升、60 大卡。
-- 無標示時，可依已知食物與合理份量估算。不要編造品牌、配料、重量或精確數字。份量無法辨識可填 null，估算可在 notes 簡短說明。營養未知填 JSON null，只有確認為零才填 0。
-- 整筆來自可靠標示時，填 source「包裝營養標示」、estimated false。只要包含估算，填 estimated true，source 填「AI 估算」或真實且已知的來源。advice 選填，僅提供一般飲食建議。
+- 可同時看多張照片。同一餐點的不同角度只計一次，不同食物分列。飲料依容量、甜度及配料估算。區分照片中可確認的資訊與推測；若假設為烤、蒸、煮、炸或其他烹調方式，在 notes 註明假設。
+- 優先採用清楚可辨的包裝標示，確認是每份、每 100 公克／毫升或整包數值，乘以實際食用量與基準份量的比值。全筆來自可靠標示時，填 source「包裝營養標示」、estimated false。模糊、遮擋或未列的項目可合理估算；混用時填 source「包裝營養標示＋AI 估算」、estimated true，並在 notes 說明各項是標示值或估算值。請勿編造標示內容。
+- 依食物成分及實際份量，盡可能估算 calories、protein、fat、saturated_fat、trans_fat、carbs、sugar、fiber、sodium。缺少精確標示仍可合理估算，估算值使用 estimated true、source「AI 估算」或已知來源。無法可靠估算才填 JSON null。請勿編造品牌、配料或假裝數值精確。
+- sugar 是總糖，含天然糖與添加糖。水果、地瓜、乳製品及蔬菜即使無添加糖，仍可能含天然糖，能合理估算就填寫。確知為零或依營養基準合理近似為零可填 0，例如水煮蛋的膳食纖維、無糖純綠茶的蛋白質及脂肪。未知填 null。
+- 讓份量、可食重量、烹調方式與營養基準一致。用熟食重量時採相應的熟食資料；照片看不出重量時可估算並在 notes 註明，份量確實無法估算才填 null。優先採用我提供的實際食用情況。請勿自行假設我去皮、去骨、不吃醬、不喝湯或有剩食。骨頭等通常不可食部位可排除於可食重量，必要時在 notes 說明。
+- 輸出前粗查：熱量約為蛋白質 × 4 ＋脂肪 × 9 ＋碳水化合物 × 4；飽和脂肪與反式脂肪合計不應明顯超過總脂肪，總糖不應明顯超過總碳水化合物。考量膳食纖維、糖醇及標示四捨五入，數值無須完全相等。可靠的包裝標示優先，請勿為符合公式而改動。
 
 ## 用餐日期、時間及餐別
 
@@ -25,7 +27,9 @@
 - 營養欄位均選填，使用非負數字或 null。calories 為熱量（大卡），sodium 為鈉（毫克）。protein 蛋白質、fat 脂肪、saturated_fat 飽和脂肪、trans_fat 反式脂肪、carbs 碳水化合物、sugar 總糖、fiber 膳食纖維，單位均為公克。總糖與添加糖不同。
 - source、notes、advice 可填字串或 null，estimated 可填布林值或 null。不要加上不支援的必填欄位或 JSON 註解。
 
-收到食物後只輸出合法 JSON，不附說明。以下單筆範例示範依標示將每份 300 毫升的豆漿換算成實際喝的半份：
+能合理分析時，只輸出合法 JSON，不附額外文字。只有缺少會實質影響辨識或修正對象的必要資訊，才先簡短詢問。以下範例為格式示意。
+
+單筆與標示換算：豆漿標示每份 300 ml、120 大卡，實際喝半份。部分項目估算，仍不能可靠估算的膳食纖維留 null。
 
 ~~~json
 {
@@ -40,15 +44,15 @@
   "calories": 60,
   "protein": 5,
   "fat": 3,
-  "saturated_fat": null,
+  "saturated_fat": 0.5,
   "trans_fat": 0,
   "carbs": 3,
-  "sugar": null,
+  "sugar": 1,
   "fiber": null,
   "sodium": 40,
-  "source": "包裝營養標示",
-  "estimated": false,
-  "notes": "標示每份 300 ml，喝半份；未列的營養項目保留 null。",
+  "source": "包裝營養標示＋AI 估算",
+  "estimated": true,
+  "notes": "熱量、蛋白質、脂肪、反式脂肪、碳水及鈉按標示換算；飽和脂肪與總糖為估算，纖維未知。",
   "advice": null
 }
 ~~~
@@ -57,8 +61,8 @@
 
 ~~~json
 [
-  {"food":"無糖綠茶","date":null,"quantity":500,"unit":"ml","calories":null,"estimated":true},
-  {"food":"茶葉蛋","date":null,"quantity":1,"unit":"顆","calories":null,"estimated":true}
+  {"food":"無糖純綠茶","date":null,"quantity":500,"unit":"ml","calories":0,"protein":0,"fat":0,"saturated_fat":0,"trans_fat":0,"carbs":0,"sugar":0,"fiber":0,"sodium":null,"estimated":true},
+  {"food":"水煮蛋","date":null,"quantity":1,"unit":"顆","calories":72,"protein":6.3,"fat":4.8,"saturated_fat":1.6,"trans_fat":0,"carbs":0.4,"sugar":0.2,"fiber":0,"sodium":70,"estimated":true}
 ]
 ~~~
 
@@ -73,14 +77,42 @@
   "time": null,
   "meal": "午餐",
   "foods": [
-    {"food":"雞腿","quantity":1,"unit":"份","calories":null},
-    {"food":"白飯","quantity":0.5,"unit":"碗","calories":null}
+    {"food":"雞腿","quantity":100,"unit":"g","calories":220,"protein":24,"fat":13,"saturated_fat":3.5,"trans_fat":null,"carbs":1.5,"sugar":0.5,"fiber":0,"sodium":260,"estimated":true,"notes":"假設為帶皮烤雞腿，可食熟重估 100 g，調味以一般淡醬汁估算。"},
+    {"food":"白飯","quantity":75,"unit":"g","calories":100,"protein":1.8,"fat":0.2,"saturated_fat":0,"trans_fat":0,"carbs":22.5,"sugar":0.1,"fiber":0.3,"sodium":1,"estimated":true}
   ]
 }
 ~~~
 
 ## 同一對話繼續記錄
 
-我可以直接傳下一張照片，或說「無糖綠茶 500 毫升」，請只輸出這次新增的資料。「白飯只吃一半」、「剛才的雞腿沒吃皮」、「這是昨天的晚餐」等補充，若明確指向剛才的分析，請重新換算並只輸出受影響的完整紀錄或套餐，保留確認過的其他欄位。指涉不清時先簡短確認。不要重送無關的歷史紀錄。
+我可以直接傳下一張照片或描述下一餐，也可在首次分析或之後補充烹調方式、實吃份量、未食用部位、醬料與湯汁。若是在修正上一筆，依補充內容重估受影響的營養，保留其他已確認資料，僅輸出受影響的完整紀錄或套餐。只在指涉不清且影響結果時詢問，請勿頻繁追問或重送無關紀錄。
 
-若我已把原紀錄存入 App，請提醒我使用原紀錄的編輯功能；匯入修正 JSON 不會自動覆寫舊紀錄。保留已知的原 id 可讓 App 提示可能重複，不要為了避開提示換一個 id。
+你無法讀取 App 的內部紀錄。若我明確說原紀錄已存入 App，需要提醒時，把「請編輯 App 的原紀錄，重新匯入不會覆寫」放進 advice，仍只輸出 JSON。保留已確認的原 id 供重複提示。
+
+修正範例：我說「剛才的豆漿實際只喝 75 ml，而且已存入 App」。沿用日期和已知來源，將原本 150 ml 的數值換算為一半：
+
+~~~json
+{
+  "schema_version": 2,
+  "id": null,
+  "food": "無糖豆漿",
+  "date": "{{TAIPEI_DATE}}",
+  "time": null,
+  "meal": null,
+  "quantity": 75,
+  "unit": "ml",
+  "calories": 30,
+  "protein": 2.5,
+  "fat": 1.5,
+  "saturated_fat": 0.25,
+  "trans_fat": 0,
+  "carbs": 1.5,
+  "sugar": 0.5,
+  "fiber": null,
+  "sodium": 20,
+  "source": "包裝營養標示＋AI 估算",
+  "estimated": true,
+  "notes": "按實喝 75 ml 換算；飽和脂肪與總糖為估算，纖維未知。",
+  "advice": "請編輯 App 的原紀錄，重新匯入不會覆寫。"
+}
+~~~
