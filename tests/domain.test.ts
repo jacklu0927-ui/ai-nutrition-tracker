@@ -1,6 +1,25 @@
 import { describe, expect, it } from 'vitest'
 import { applePayload, daysIn, duplicate, energy, fmt, fmtAmount, localParts, newFood, parseFood, parseHealth, previewFoodImport, scale, shift, total } from '../src/domain'
 import { foodPrompt } from '../src/food-prompt'
+import { aiBodyPrompt,previewBodyImport } from '../src/ai-body'
+
+it('parses the AI body prompt examples with their actual date, unknown time and supported units', () => {
+  const prompt = aiBodyPrompt(new Date('2026-12-31T16:05:00Z'))
+  expect(prompt).toContain('2027-01-01 00:05')
+  const [block] = [...prompt.matchAll(/~~~json\s*([\s\S]*?)~~~/g)]
+  const rows = previewBodyImport(block[1])
+  expect(rows).toMatchObject([
+    {date:'2027-01-01',time:'07:40',source:'體脂計報告',body_fat_percent:23.1,water_percent:56.2,bmr_kcal:1540},
+    {date:null,time:null,source:'AI 身體數據',weight_kg:70.1},
+  ])
+  const [withZero] = previewBodyImport('{"source":"Apple 健康","weight_kg":70,"visceral_fat_level":0}')
+  expect(withZero).toMatchObject({source:'AI 身體數據',visceral_fat_level:0})
+  expect(withZero.time).toBeUndefined()
+  expect(() => previewBodyImport('{"type":"apple_health_import","body_measurements":[]}')).toThrow('更新 Apple 健康')
+  expect(() => previewBodyImport('{"body_measurements":null}')).toThrow('陣列')
+  expect(() => previewBodyImport('[{"weight_kg":70},{"weight_kg":null}]')).toThrow('第 2 筆')
+  expect(() => previewBodyImport('{"weight_kg":"70"}')).toThrow('非負數字')
+})
 
 it('refreshes prompt dates on Taiwan midnight and parses every embedded JSON example', () => {
   const before = foodPrompt(new Date('2026-12-31T15:59:00Z'))

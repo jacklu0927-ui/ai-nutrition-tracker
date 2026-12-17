@@ -1,8 +1,22 @@
 import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { createBackup, deleteMealGroup, detachMealFoods, groupFoods, importHealth, inspectBackup, NutritionDB, photoBlob, restoreBackup, saveFoodBatch, selectDaily, updateMealGroup } from '../src/db'
+import { createBackup, deleteMealGroup, detachMealFoods, groupFoods, importAIBody, importHealth, inspectBackup, NutritionDB, photoBlob, restoreBackup, saveFoodBatch, selectDaily, updateMealGroup } from '../src/db'
 import { bodySchema, defaults, empty, newFood, parseFood, parseHealth, states, total, type Food } from '../src/domain'
+import { previewBodyImport } from '../src/ai-body'
+
+it('stores AI measurements atomically, deduplicates repeated readings and preserves non-null fields', async () => {
+  const date = '2026-12-14'
+  const first = {date,time:null,source:'體脂計報告',sample_id:'event1',weight_kg:70,body_fat_percent:23}
+  const otherDay = {...first,date:'2026-12-15',weight_kg:71}
+  await expect(importAIBody([first,{...first,date:null}],db)).rejects.toThrow()
+  expect(await db.bodyMeasurements.count()).toBe(0)
+  const parsed = previewBodyImport(JSON.stringify([first,first,otherDay]))
+  expect(await importAIBody(parsed,db)).toEqual({added:2,updated:0,skipped:1})
+  expect(await importAIBody([{...first,weight_kg:69,body_fat_percent:null}],db)).toEqual({added:0,updated:1,skipped:0})
+  expect(await db.bodyMeasurements.where('date').equals(date).first()).toMatchObject({source:'體脂計報告',time:null,weight_kg:69,body_fat_percent:23})
+  expect(await db.healthImportHistory.count()).toBe(0)
+})
 
 let db:NutritionDB
 beforeEach(() => {db = new NutritionDB('test-' + crypto.randomUUID())})

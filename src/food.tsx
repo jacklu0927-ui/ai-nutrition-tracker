@@ -8,8 +8,9 @@ import {
 } from './domain'
 import { db, deleteWithPhoto, photoBlob, recordExport, saveFoodBatch, saveWithPhoto } from './db'
 import { foodPrompt } from './food-prompt'
+import { AIImportInput,AIImportLayout } from './ai-import'
 import { clipboardWrite } from './files'
-import { Empty, Field, JsonInput, Modal, Notice, NumberField, NutrientFields, PhotoField, Warning, useConfirmation, useSubmit, type Notify } from './ui'
+import { Empty, Field, Modal, Notice, NumberField, NutrientFields, PhotoField, Warning, useConfirmation, useSubmit, type Notify } from './ui'
 import { FoodNutrition } from './nutrition-view'
 
 const available = (settings: Settings, meal: string) => [...new Set([meal, ...settings.meals.filter(m => !m.hidden).map(m => m.name)])].filter(Boolean)
@@ -86,11 +87,7 @@ export function FoodEditor({initial, settings, close, notify, persisted = false,
 }
 export function FoodImport({settings, close, notify}:Common) {
   const [raw, setRaw] = useState('')
-  const [problem, setProblem] = useState('')
   const [rows, setRows] = useState<FoodImportDraft[]>([])
-  const [promptText,setPromptText] = useState(foodPrompt)
-  const [pending,setPending] = useState(false)
-  const [copied,setCopied] = useState(false)
   const [allow, setAllow] = useState(false)
   const [merge,setMerge] = useState(false)
   const [mealName,setMealName] = useState('')
@@ -102,19 +99,6 @@ export function FoodImport({settings, close, notify}:Common) {
     return existing.some(prior => possibleFoodImportDuplicate(current,prior)) ||
       rows.slice(0,index).some(prior => prior.date != null && possibleFoodImportDuplicate(current,{...prior,date:prior.date}))
   })
-  useEffect(() => {
-    if (!pending) return
-    const timer = window.setTimeout(() => {
-      setPending(false)
-      if (!raw.trim()) return
-      try {
-        const next = previewFoodImport(raw)
-        setRows(next);setAllow(false);setMerge(!!next[0].mealGroup);setMealName(next[0].mealGroup?.name ?? '')
-      }
-      catch (error) {setProblem(errorText(error))}
-    },350)
-    return () => window.clearTimeout(timer)
-  },[pending,raw])
   const submit = useSubmit(async () => {
     if (missingDate) throw Error('請先選擇每筆紀錄的日期。')
     if (merge && rows.some(row => row.date !== rows[0].date || row.meal !== rows[0].meal)) {
@@ -128,22 +112,10 @@ export function FoodImport({settings, close, notify}:Common) {
   })
   const duplicateCount = suspect.filter(Boolean).length
   const phase = rows.length === 0 ? 0 : submit.busy ? 2 : 1
-  return <Modal title="匯入 AI 飲食紀錄" page close={close}>
-    <div className="stack food-import">
-      <header className="food-page-heading"><h1>匯入 AI 飲食紀錄</h1></header>
-      <ol className="import-steps" aria-label="匯入進度">{['匯入資料','確認內容','完成儲存'].map((step,index) =>
-        <li key={step} aria-current={phase === index ? 'step' : undefined}>{step}</li>)}</ol>
-      {rows.length === 0 ? <>
-        <section className="panel stack import-input">
-          <JsonInput value={raw} change={value => {setRaw(value);setProblem('');setPending(true)}} error={setProblem}/>
-          {pending && <p role="status" className="muted">正在驗證資料</p>}
-          <Warning message={problem}/>
-        </section>
-        <details className="panel food-disclosure" onToggle={event => {if (event.currentTarget.open) setPromptText(foodPrompt())}}><summary>取得 AI 營養分析提示詞</summary>
-          <button className="button" type="button" onClick={async () => {const content = foodPrompt();setPromptText(content);try {await clipboardWrite(content);setCopied(true);setProblem('')} catch (error) {setProblem(errorText(error))}}}>{copied ? '已複製提示詞' : '複製提示詞'}</button>
-          <Field label="可手動複製的提示詞"><textarea className="code" readOnly value={promptText} rows={8}/></Field>
-        </details>
-      </> : <form className="stack" onSubmit={submit.submit} onInvalidCapture={revealInvalidFoodField}>
+  return <AIImportLayout title="匯入 AI 飲食紀錄" phase={phase} close={close}>
+      {rows.length === 0 ? <AIImportInput raw={raw} setRaw={setRaw} parse={previewFoodImport} prompt={foodPrompt}
+        instruction="將指令與餐點照片、營養標示或文字傳給相容 AI。"
+        accept={next => {setRows(next);setAllow(false);setMerge(!!next[0].mealGroup);setMealName(next[0].mealGroup?.name ?? '')}}/> : <form className="stack" onSubmit={submit.submit} onInvalidCapture={revealInvalidFoodField}>
         <div className="import-review between wrap">
           <div><h2>預覽 {fmt(rows.length,'count')} 筆飲食</h2>{duplicateCount > 0 && !allow && <p className="muted">{fmt(duplicateCount,'count')} 筆待確認重複</p>}</div>
           <button type="button" className="button" onClick={() => {setRows([]);setAllow(false)}}>返回 JSON</button>
@@ -184,8 +156,7 @@ export function FoodImport({settings, close, notify}:Common) {
         <Warning message={submit.error}/>
         <div className="import-save"><button className="button primary food-full-action" disabled={submit.busy || missingDate || (suspect.some(Boolean) && !allow)}>確認匯入 {fmt(rows.length,'count')} 筆</button></div>
       </form>}
-    </div>
-  </Modal>
+  </AIImportLayout>
 }
 export function FoodThumbnail({photoId}:{photoId:string}) {
   const photo = useLiveQuery(() => db.photos.get(photoId),[photoId])

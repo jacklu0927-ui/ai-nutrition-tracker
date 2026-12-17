@@ -1,3 +1,4 @@
+import { AIBodyImport } from './ai-body-import'
 import { useMemo,useState, type CSSProperties } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { ArrowDownToLine, ChevronRight, ExternalLink, Plus, Scale } from 'lucide-react'
@@ -178,7 +179,7 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
   const [extraOpen,setExtraOpen] = useState(false)
   const [date,setDate] = useState(today)
   const [source,setSource] = useState('')
-  const [modal,setModal] = useState<{kind:'import'|'update'}|{kind:'body',row?:Body}|undefined>(() => location.hash.endsWith('/import') ? {kind:'import'} : location.hash.endsWith('/update') ? {kind:'update'} : undefined)
+  const [modal,setModal] = useState<{kind:'import'|'update'|'ai-body'}|{kind:'body',row?:Body}|undefined>(() => location.hash.endsWith('/import') ? {kind:'import'} : location.hash.endsWith('/update') ? {kind:'update'} : undefined)
   const [history,setHistory] = useState<BodyKey|'all'>()
   const [selectedId,setSelectedId] = useState<string>()
   const [importResult,setImportResult] = useState<HealthImportResult>()
@@ -223,7 +224,7 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
   const selected = bodies.find(row => row.id === selectedId)
   const changeDate = (day:string) => {setDate(day);setSource('')}
   return <div className="analysis-page stack">
-    <header className="analysis-heading"><div className="between wrap"><h1>健康數據</h1><button className="button" onClick={() => setModal({kind:'update'})}>更新資料</button></div>
+    <header className="analysis-heading"><div className="between wrap"><h1>健康數據</h1><button className="button" onClick={() => setModal({kind:'update'})}>更新 Apple 健康</button></div>
       <p>{last ? <>最近成功匯入 <time dateTime={last.at} title={displayDateTime(last.at)}>{shortImportTime.format(new Date(last.at))}</time></> : '尚未匯入 Apple 健康資料'}</p>
     </header>
     {importResult && <section className="notice stack health-import-result">
@@ -255,7 +256,11 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
       </>}
       {tab === '身體數據' && <>
         <section className="stack health-body-composition">
-          <div className="between wrap"><h2>身體組成</h2><button className="button primary" onClick={addBody}><Plus size={17}/>新增身體數據</button></div>
+          <div className="stack health-import-actions">
+            <button className="button primary quick-link" aria-label="匯入 AI 身體數據" onClick={() => setModal({kind:'ai-body'})}><span><strong>匯入 AI 身體數據</strong><small>分析體脂計截圖或測量資料</small></span><ChevronRight size={16}/></button>
+            <button className="button" onClick={addBody}><Plus size={17}/>手動新增身體數據</button>
+          </div>
+          <h2>身體組成</h2>
           <button className="health-weight" onClick={() => setHistory('weight_kg')}>
             <span><small>最近有效體重</small><strong>{fmt(weight.value,'weight_kg')} {weight.value != null && <em>公斤</em>}</strong>
               {weight.source && <small>{weight.source}</small>}<BodyChange metric="weight_kg" delta={weight.delta}/></span>
@@ -326,12 +331,13 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
         {selected.notes && <section className="panel"><h2>備註</h2><p>{selected.notes}</p></section>}
       </div>
     </Modal>}
-    {modal?.kind === 'update' && <Modal title="更新資料" sheet close={close}><div className="stack">
+    {modal?.kind === 'update' && <Modal title="更新 Apple 健康" sheet close={close}><div className="stack">
       <p className="muted">{last ? '最近成功匯入 ' + displayDateTime(last.at) : '尚未成功匯入 Apple 健康資料'}</p>
       <a className="quick-link" href={shortcut(settings.readShortcut)}><span><strong>查詢健康資料</strong><small>執行「{settings.readShortcut}」捷徑</small></span><ExternalLink size={17}/></a>
       <button className="quick-link" onClick={() => {setImportResult(undefined);setModal({kind:'import'})}} aria-label="匯入健康 JSON"><span><strong>匯入健康資料</strong><small>貼上或選擇捷徑輸出的 JSON</small></span><ArrowDownToLine size={17}/></button>
     </div></Modal>}
     {modal?.kind === 'import' && <HealthJSON close={close} onResult={setImportResult}/>}
+    {modal?.kind === 'ai-body' && <AIBodyImport close={close} notify={notify}/>}
     {modal?.kind === 'body' && <BodyEditor initial={modal.row} date={today()} close={close} notify={notify}/>}
   </div>
 }

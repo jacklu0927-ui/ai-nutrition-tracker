@@ -90,6 +90,22 @@
 .import-steps {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-2);margin:0;padding:0;list-style:none}
 .import-steps li {padding:var(--space-2) var(--space-1);text-align:center;color:var(--muted);border-bottom:2px solid var(--line);font-size:.84rem}
 .import-steps li[aria-current] {border-color:var(--accent);color:var(--accent-strong);font-weight:730}
+.ai-import .analysis-heading h1 {font-size:clamp(1.35rem,5vw,1.8rem)}
+.ai-import .import-steps li {border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--nutrient-surface);font-size:.8rem}
+.ai-import .import-steps li[data-done] {background:var(--soft);color:var(--accent-strong)}
+.ai-import .import-steps li[aria-current] {background:var(--accent-strong);border-color:transparent;color:var(--bg)}
+.ai-import-prompt {background:color-mix(in srgb,var(--accent) 14%,var(--nutrient-surface))}
+.ai-import-prompt p {font-size:.88rem;color:var(--muted)}
+.ai-import-prompt textarea {max-height:180px}
+.ai-import-prompt > .button,.ai-import .import-input > .button {justify-self:start}
+.ai-import .import-input textarea.code {height:132px;min-height:128px;background:var(--soft)}
+.ai-import .import-input .button-row {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-2)}
+.ai-import .import-input .button-row > * {min-width:0;text-align:center;justify-content:center;padding-inline:var(--space-1)}
+.ai-import .import-input .button-row svg {flex:none}
+.health-import-actions {gap:var(--space-2)}
+.health-import-actions .quick-link {justify-content:space-between;padding-inline:var(--space-3)}
+.health-import-actions .quick-link > svg {color:inherit}
+.health-import-actions .quick-link small {display:block;color:inherit;font-weight:500}
 .import-item .import-edit summary {font-weight:750;color:var(--accent-strong)}
 .import-save {position:sticky;z-index:1;bottom:0;background:var(--bg);padding-block:var(--space-2) max(var(--space-2),env(safe-area-inset-bottom));border-top:1px solid var(--line)}
 .calendar-month {padding-inline:var(--space-1);background:var(--soft);border-radius:var(--radius-control);font-variant-numeric:tabular-nums}

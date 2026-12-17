@@ -105,7 +105,7 @@ export function Dashboard({date, calendarToday, change, settings, foods, add, in
         <button className="quick-link" onClick={library}><strong>常用與收藏</strong><ChevronRight size={17}/></button>
       </section>
       <section className="panel health-summary">
-        <div className="between"><h2>健康摘要</h2><button className="button plain" onClick={() => navigate("health/update")}>更新資料</button></div>
+        <div className="between"><h2>健康摘要</h2><button className="button plain" onClick={() => navigate("health/update")}>更新 Apple 健康</button></div>
         <section className="health-summary-body" aria-labelledby="overview-body-heading">
           <h3 id="overview-body-heading">身體測量</h3>
           <div className="body-summary">{bodyCards.map(({key,label,value,unit,delta,source}) => <div className="health-tile" key={key}>

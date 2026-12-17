@@ -1,7 +1,8 @@
 import Dexie, { type Table } from 'dexie'
 import { z } from 'zod'
+import { aiBodyRecordSchema } from './ai-body'
 import {
-  activityRow, bodyKeys, bodySchema, dbPhotoSchema, defaults, possibleFoodImportDuplicate, foodSchema, id, appleKeys, labSchema,
+  activityRow, bodyInput, bodyKeys, bodySchema, dbPhotoSchema, defaults, possibleFoodImportDuplicate, foodSchema, id, appleKeys, labSchema,
   mealGroupSchema, mealPlacementSchema, now, rangeSchema, readJson, sampleSchema, settingsSchema, stamp, states, supportedHealthSample, statusSchema, templateSchema, nutritionRow,
   type Body, type Food, type HealthImport, type Lab, type Settings, type Template, type Range, type MealPlacement,
 } from './domain'
@@ -245,22 +246,7 @@ export async function importHealth(input: HealthImport, database = db) {
     for (const row of nutritionRows) {
       counts[await upsertSnapshot(database.healthNutritionDaily, row, appleKeys, {exportedAt, range})]++
     }
-    for (const row of bodyRows) {
-      const fingerprint = JSON.stringify([row.date, row.time ?? null, ...Object.entries(row).filter(([key]) => !['date', 'time', 'sample_id', 'source'].includes(key))])
-      const baseId = 'apple:' + JSON.stringify([row.source, row.sample_id ?? fingerprint])
-      let previous = await database.bodyMeasurements.get(baseId)
-      let measurementId = baseId
-      if (previous && (previous.date !== row.date || (previous.time != null && row.time != null && previous.time !== row.time))) {
-        measurementId = 'apple:' + JSON.stringify([row.source,row.sample_id,row.date,row.time ?? null])
-        previous = await database.bodyMeasurements.get(measurementId)
-      }
-      const readings = Object.fromEntries(bodyKeys.filter(key => row[key] != null).map(key => [key,row[key]]))
-      const next = bodySchema.parse({
-        notes:'',calculatedBMI:false,calculatedRatio:false,
-        ...row,...previous,...readings,time:row.time ?? previous?.time ?? null,id:measurementId,
-      })
-      counts[await writeHealthRecord(database.bodyMeasurements,next,previous)]++
-    }
+    for (const row of bodyRows) counts[await upsertBodyMeasurement(database,row,'apple:')]++
     for (const row of batch.samples) {
       const fingerprint = JSON.stringify([row.date, row.time ?? null, row.value, row.unit])
       const next = {...row,id:JSON.stringify([row.source,row.metric,row.sample_id ?? fingerprint])}
@@ -273,6 +259,32 @@ export async function importHealth(input: HealthImport, database = db) {
       approximate: [...bodyRows, ...batch.samples].some(r => !r.sample_id) ||
         nutritionRows.some(r => r.method !== 'daily_total' || r.completeness !== 'complete'),
     })
+    return counts
+  })
+}
+
+async function upsertBodyMeasurement(database:typeof db,row:z.output<typeof bodyInput>,prefix:string) {
+  const fingerprint = JSON.stringify([row.date, row.time ?? null, ...Object.entries(row).filter(([key]) => !['date', 'time', 'sample_id', 'source'].includes(key))])
+  const baseId = prefix + JSON.stringify([row.source, row.sample_id ?? fingerprint])
+  let previous = await database.bodyMeasurements.get(baseId)
+  let measurementId = baseId
+  if (previous && (previous.date !== row.date || (previous.time != null && row.time != null && previous.time !== row.time))) {
+    measurementId = prefix + JSON.stringify([row.source,row.sample_id,row.date,row.time ?? null])
+    previous = await database.bodyMeasurements.get(measurementId)
+  }
+  const readings = Object.fromEntries(bodyKeys.filter(key => row[key] != null).map(key => [key,row[key]]))
+  const next = bodySchema.parse({
+    notes:'',calculatedBMI:false,calculatedRatio:false,
+    ...row,...previous,...readings,time:row.time ?? previous?.time ?? null,id:measurementId,
+  })
+  return writeHealthRecord(database.bodyMeasurements,next,previous)
+}
+
+export async function importAIBody(rows:unknown[],database = db) {
+  const valid = z.array(aiBodyRecordSchema.refine(row => bodyKeys.some(key => row[key] != null),'至少需要一項測量數值')).min(1).max(2000).parse(rows)
+  return database.transaction('rw',database.bodyMeasurements,async () => {
+    const counts = {added:0,updated:0,skipped:0}
+    for (const row of valid) counts[await upsertBodyMeasurement(database,row,'body-ai:')]++
     return counts
   })
 }

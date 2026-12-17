@@ -187,7 +187,7 @@ test('身體差值在首頁、健康及趨勢共用逐項比較', async ({page,b
       {date,time:'08:00',sample_id:'late',weight_kg:79,body_fat_percent:24.2,bmi:22.02,muscle_mass_kg:57.5,bmr_kcal:1620},
     ]}
   for (const expected of ['健康資料匯入完成','資料已匯入，無須重複更新']) {
-    await page.getByRole('button',{name:'更新資料',exact:true}).click()
+    await page.getByRole('button',{name:'更新 Apple 健康',exact:true}).click()
     await page.getByRole('button',{name:'匯入健康 JSON'}).click()
     await page.getByLabel('貼上 JSON').fill(JSON.stringify(payload))
     await page.getByRole('button',{name:'預覽匯入'}).click()
@@ -221,7 +221,7 @@ test('身體差值在首頁、健康及趨勢共用逐項比較', async ({page,b
   await expect(history.locator('.health-timeline-row').filter({hasText:'07:00'}).locator('.body-change').first()).toHaveAttribute('data-direction','flat')
   await expect(history.locator('.health-timeline-row').last().locator('.body-change')).toHaveCount(0)
   await history.getByRole('button',{name:'關閉'}).click()
-  await page.getByRole('button',{name:'新增身體數據'}).click()
+  await page.getByRole('button',{name:'手動新增身體數據'}).click()
   const add = page.getByRole('dialog',{name:'新增身體數據'})
   await add.getByLabel('體重（公斤）',{exact:true}).fill('80')
   await add.getByLabel('測量時間（可留空）').fill('19:30')
@@ -309,8 +309,8 @@ test('每日飲食分析依完成狀態與本機餐點即時更新', async ({pag
   await expect(analysis).toContainText('蛋白質已達每日目標')
   await expect(analysis).toContainText('膳食纖維已達每日目標')
   await expect(analysis).not.toContainText('鈉')
-  await page.getByRole('button',{name:'更新資料',exact:true}).click()
-  await page.getByRole('dialog',{name:'更新資料'}).getByRole('button',{name:'匯入健康 JSON'}).click()
+  await page.getByRole('button',{name:'更新 Apple 健康',exact:true}).click()
+  await page.getByRole('dialog',{name:'更新 Apple 健康'}).getByRole('button',{name:'匯入健康 JSON'}).click()
   await page.getByLabel('貼上 JSON').fill(JSON.stringify({
     schema_version:1,type:'apple_health_import',timezone:'Asia/Taipei',exported_at:date+'T18:45:00+08:00',
     range:{start:date,end:date},nutrition_daily:[{date,calories:4000}],
@@ -470,7 +470,7 @@ test('舊版 JSON、重複警告與 Apple 健康差值獨立', async ({page}) =>
   await page.getByRole('button',{name:'關閉',exact:true}).click()
   await nav(page,'健康數據').click()
   await page.getByRole('button',{name:'Apple 健康',exact:true}).click()
-  await page.getByRole('button',{name:'更新資料',exact:true}).click()
+  await page.getByRole('button',{name:'更新 Apple 健康',exact:true}).click()
   await page.getByRole('button',{name:'匯入健康 JSON'}).click()
   await page.getByLabel('貼上 JSON').fill(JSON.stringify({
     schema_version:1,type:'apple_health_import',timezone:'Asia/Taipei',exported_at:date + 'T20:00:00+08:00',
@@ -643,7 +643,7 @@ test('常用食物換算、照片與身體測量編輯', async ({page}) => {
   await expect(page.getByRole('button',{name:/測試常用茶/}).locator('img.food-thumbnail')).toBeVisible()
   await nav(page,'健康數據').click()
   await page.getByRole('button',{name:'身體數據',exact:true}).click()
-  await page.getByRole('button',{name:'新增身體數據'}).click()
+  await page.getByRole('button',{name:'手動新增身體數據'}).click()
   await page.getByLabel('身高（cm）').fill('172')
   await page.getByLabel('體重（公斤）',{exact:true}).fill('70')
   await page.getByRole('checkbox',{name:'以身高與體重計算 BMI'}).check()
@@ -705,7 +705,7 @@ test('首頁快速記錄、逐日營養與身體資料目標草稿', async ({pag
   await page.getByRole('button',{name:'今天',exact:true}).click()
   await expect(macros.getByText('310',{exact:true})).toBeVisible()
   await nav(page,'健康數據').click()
-  await page.getByRole('button',{name:'新增身體數據'}).click()
+  await page.getByRole('button',{name:'手動新增身體數據'}).click()
   await page.getByLabel('身高（cm）').fill('172')
   await page.getByLabel('體重（公斤）',{exact:true}).fill('70')
   await page.getByRole('button',{name:'儲存身體數據'}).click()
@@ -757,7 +757,7 @@ test('首頁快速記錄、逐日營養與身體資料目標草稿', async ({pag
 
 test('營養目標自動引用、編輯及刪除回退，並保留手動例外', async ({page}) => {
   await page.goto('./#health')
-  const section = page.getByRole('button',{name:'新增身體數據'})
+  const section = page.getByRole('button',{name:'手動新增身體數據'})
   await section.click()
   await page.getByLabel('測量日期').fill('2026-12-13')
   await page.getByLabel('身高（cm）').fill('172')
@@ -821,7 +821,7 @@ test('個人資料備用值和 BMI 在首頁及健康頁同步，歷史維持實
   await expect(button('編輯個人資料')).toBeVisible()
   await expect(page.getByText('設定已儲存',{exact:true})).toBeVisible()
   await nav(page,'健康數據').click()
-  await button('更新資料').click()
+  await button('更新 Apple 健康').click()
   await button('匯入健康 JSON').click()
   await page.getByLabel('貼上 JSON').fill(JSON.stringify({
     schema_version:1,type:'apple_health_import',timezone:'Asia/Taipei',
@@ -866,10 +866,10 @@ test('通用 AI 批次預覽、剪貼簿受限、取消、修正及正式儲存'
   const open = page.getByRole('button',{name:'匯入 AI 飲食紀錄',exact:true})
   await open.click()
   const dialog = page.getByRole('dialog',{name:'匯入 AI 飲食紀錄'})
-  await dialog.getByText('取得 AI 營養分析提示詞',{exact:true}).click()
+  await dialog.getByText('查看完整指令',{exact:true}).click()
   await expect(dialog.getByLabel('可手動複製的提示詞')).toHaveValue(/2026-12-31 23:59/)
   await page.clock.fastForward(120000)
-  await dialog.getByRole('button',{name:'複製提示詞',exact:true}).click()
+  await dialog.getByRole('button',{name:'複製 AI 指令',exact:true}).click()
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('food-analysis-prompt'))).toMatch(/2027-01-01 00:0[12]/)
   if (process.env.PW_CAPTURE_AI) await page.screenshot({path:'outputs/ai-food-import-entry.png'})
   await dialog.getByRole('button',{name:'讀取剪貼簿'}).click()
@@ -906,6 +906,74 @@ test('通用 AI 批次預覽、剪貼簿受限、取消、修正及正式儲存'
   await expect(page.getByRole('dialog').getByText(/時間未填 · 未指定餐別/)).toBeVisible()
   await page.getByRole('button',{name:'編輯',exact:true}).click()
   await expect(page.getByLabel('時間（可留空）')).toHaveValue('')
+})
+
+test('AI 匯入入口共用指令與預覽，身體數據和 Apple 健康分開', async ({page,browserName}) => {
+  const date = '2026-12-16'
+  await page.clock.setFixedTime(new Date(date + 'T11:00:00+08:00'))
+  await page.setViewportSize({width:390,height:844})
+  await page.emulateMedia({colorScheme:'light',reducedMotion:'reduce'})
+  await page.addInitScript(() => Object.defineProperty(navigator,'clipboard',{value:{
+    writeText:async (text:string) => {sessionStorage.setItem('ai-entry-copy',text)},
+    readText:async () => sessionStorage.getItem('ai-entry-paste') ?? '',
+  }}))
+  await page.goto('./')
+  const button = (name:string) => page.getByRole('button',{name,exact:true})
+  const capture = async (name:string) => {
+    if (browserName === 'chromium' && process.env.PW_CAPTURE_AI_ENTRY) {
+      await page.screenshot({path:'outputs/v232-ai-entry/' + name + '.png',animations:'disabled'})
+    }
+  }
+  await button('匯入 AI 飲食紀錄').click()
+  const food = page.getByRole('dialog',{name:'匯入 AI 飲食紀錄'})
+  await expect(food.getByRole('button',{name:'複製 AI 指令'})).toBeVisible()
+  await expect(food.getByLabel('可手動複製的提示詞')).toBeHidden()
+  await capture('food')
+  await food.getByRole('button',{name:'複製 AI 指令'}).click()
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('ai-entry-copy'))).toContain('AI 飲食分析指令')
+  await food.getByRole('button',{name:'關閉',exact:true}).click()
+  await nav(page,'健康數據').click()
+  await expect(button('手動新增身體數據')).toBeVisible()
+  await expect(button('更新 Apple 健康')).toBeVisible()
+  await button('匯入 AI 身體數據').click()
+  const body = page.getByRole('dialog',{name:'匯入 AI 身體數據'})
+  await expect(body.getByPlaceholder('在此貼上 AI 產生的 JSON')).toBeVisible()
+  await expect(body.getByRole('button',{name:'預覽匯入'})).toBeDisabled()
+  await capture('body')
+  await body.getByRole('button',{name:'複製 AI 指令'}).click()
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('ai-entry-copy'))).toContain('AI 身體數據分析指令')
+  await body.getByLabel('貼上 JSON').fill('not JSON')
+  await expect(body.getByRole('alert')).toContainText('JSON')
+  await page.evaluate(() => sessionStorage.setItem('ai-entry-paste','{"weight_kg":79,"date":null}'))
+  await body.getByRole('button',{name:'讀取剪貼簿'}).click()
+  await expect(body.getByRole('button',{name:'確認匯入 1 筆測量'})).toBeDisabled()
+  await body.getByRole('button',{name:'返回 JSON'}).click()
+  const payload = JSON.stringify({body_measurements:[
+    {date:'2026-12-15',source:'體脂計報告',weight_kg:78,body_fat_percent:24.2},
+    {date:null,source:'體脂計報告',time:null,weight_kg:79},
+  ]})
+  await body.getByLabel('選擇 JSON 檔案').setInputFiles({name:'body.json',mimeType:'application/json',buffer:Buffer.from(payload)})
+  await expect(body.getByRole('button',{name:'確認匯入 2 筆測量'})).toBeDisabled()
+  await body.getByLabel('測量日期',{exact:true}).last().fill(date)
+  await body.getByText('編輯測量數值',{exact:true}).last().click()
+  await body.getByLabel('體重（公斤）',{exact:true}).last().fill('79.4')
+  await expect(body.getByLabel('測量時間（可留空）').last()).toHaveValue('')
+  await page.emulateMedia({colorScheme:'dark'})
+  await expect(page.locator('html')).toHaveAttribute('data-palette','dark')
+  for (const width of [375,1024]) {
+    await page.setViewportSize({width,height:844})
+    expect(await body.evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(width)
+  }
+  await body.getByRole('button',{name:'確認匯入 2 筆測量'}).click()
+  await expect(body).toBeHidden()
+  await expect(page.locator('.health-weight')).toContainText('79.4')
+  await expect(page.locator('.health-body-composition')).toContainText('24.2')
+  await expect(page.getByText('尚未匯入 Apple 健康資料',{exact:true})).toBeVisible()
+  await nav(page,'首頁').click()
+  await expect(page.getByRole('region',{name:'身體測量'})).toContainText('79.4')
+  await nav(page,'設定').click()
+  await button('營養目標').click()
+  await expect(page.locator('.settings-body-summary')).toContainText('79.4')
 })
 
 test('首頁共用日曆同步日期、營養與飲食標記，涵蓋台灣午夜及跨年', async ({page}) => {
@@ -997,7 +1065,7 @@ test.describe('趨勢範圍與統計', () => {
     await page.getByRole('button',{name:'完成當日飲食紀錄',exact:true}).click()
     await nav(page,'健康數據').click()
     await page.getByRole('button',{name:'Apple 健康',exact:true}).click()
-    await page.getByRole('button',{name:'更新資料',exact:true}).click()
+    await page.getByRole('button',{name:'更新 Apple 健康',exact:true}).click()
     await page.getByRole('button',{name:'匯入健康 JSON'}).click()
     await page.getByLabel('貼上 JSON').fill(JSON.stringify({
       schema_version:1,type:'apple_health_import',timezone:'Asia/Taipei',exported_at:day+'T08:00:00+08:00',
@@ -1124,7 +1192,7 @@ test('UI01 首頁、完整營養資訊、主題與手機版面', async ({page,br
   await expect(gauge).toHaveAccessibleName(/66%/)
   await expect(gauge.locator('.gauge-arc')).toHaveAttribute('stroke-dasharray',String(1185 / 1800 * 100) + ' 100')
   await expect(page.getByText('剩餘 615 大卡')).toBeVisible()
-  await page.getByRole('button',{name:'更新資料',exact:true}).click()
+  await page.getByRole('button',{name:'更新 Apple 健康',exact:true}).click()
   await page.getByRole('button',{name:'匯入健康 JSON'}).click()
   await page.getByLabel('貼上 JSON').fill(JSON.stringify({
     schema_version:1,type:'apple_health_import',timezone:'Asia/Taipei',exported_at:'2026-12-16T12:00:00+08:00',
@@ -1324,7 +1392,7 @@ test('UI02 飲食全頁、搜尋、收藏、手機表單與日曆', async ({page
   await expect(editor).toBeHidden()
   await page.getByRole('button',{name:'手動新增飲食'}).click()
   await editor.getByRole('button',{name:'匯入 AI 飲食紀錄'}).click()
-  await expect(importer.locator('[aria-current=step]')).toHaveText('匯入資料')
+  await expect(importer.locator('[aria-current=step]')).toHaveText('準備資料')
 })
 
 test('UI03 趨勢詳情、健康匯入與測量歷史', async ({page,browserName}) => {
@@ -1368,7 +1436,7 @@ test('UI03 趨勢詳情、健康匯入與測量歷史', async ({page,browserName
       active_energy_kcal:index === 2 ? 0 : 180 + index*18,resting_energy_kcal:index === 2 ? null : 1300 + index*24,source:'Apple Watch',completeness:index === 2 ? 'partial' : 'complete'})),{resting_kcal:1200}],
   })
   const preview = async () => {
-    await page.getByRole('button',{name:'更新資料',exact:true}).click()
+    await page.getByRole('button',{name:'更新 Apple 健康',exact:true}).click()
     await page.getByRole('button',{name:'匯入健康 JSON'}).click()
     await page.getByLabel('貼上 JSON').fill(payload)
     await page.getByRole('button',{name:'預覽匯入'}).click()
@@ -1464,7 +1532,7 @@ test('UI04 設定導覽、個人覆寫、營養建議與整合工具', async ({p
   })
   await page.goto('./')
   await nav(page,'健康數據').click()
-  await page.getByRole('button',{name:'新增身體數據'}).click()
+  await page.getByRole('button',{name:'手動新增身體數據'}).click()
   await page.getByLabel('身高（cm）').fill('172')
   await page.getByLabel('體重（公斤）',{exact:true}).fill('65.4')
   await page.getByLabel('體脂率（%）').fill('22.8')

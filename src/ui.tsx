@@ -142,7 +142,7 @@ export function RangePicker({range, change, forExport = false, selection}: {
     </div>}
   </div>
 }
-export function JsonInput({value, change, error, run}: {value:string, change:(s:string)=>void, error:Notify, run?:()=>void}) {
+export function JsonInput({value, change, error, run, placeholder}: {value:string, change:(s:string)=>void, error:Notify, run?:()=>void, placeholder?:string}) {
   return <>
     <div className="button-row">
       <button type="button" className="button" onClick={async () => {try { change(await clipboardRead()) } catch (e) { error(errorText(e)) }}}><ClipboardPaste size={16}/>讀取剪貼簿</button>
@@ -151,8 +151,8 @@ export function JsonInput({value, change, error, run}: {value:string, change:(s:
         if (file) try { change(await readFile(file)) } catch (e) { error(errorText(e)) }
       }}/></label>
     </div>
-    <Field label="貼上 JSON"><textarea rows={8} spellCheck={false} className="code" value={value} onChange={e => change(e.target.value)} placeholder="{ … }"/></Field>
-    {run && <button type="button" className="button primary" onClick={run}>預覽匯入</button>}
+    <Field label="貼上 JSON"><textarea rows={8} spellCheck={false} className="code" value={value} onChange={e => change(e.target.value)} placeholder={placeholder ?? '{ … }'}/></Field>
+    {run && <button type="button" className="button primary" disabled={placeholder != null && !value.trim()} onClick={run}>預覽匯入</button>}
   </>
 }
 export function Warning({message}: {message:string}) { return message ? <p role="alert" className="warning">{message}{technicalDetails(message) && <span className="warning-details"><button type="button" className="button plain" onClick={e => {const detail=e.currentTarget.nextElementSibling;if (detail instanceof HTMLElement) detail.hidden = !detail.hidden}}>技術詳細資訊</button><code hidden>{technicalDetails(message)}</code></span>}</p> : null }

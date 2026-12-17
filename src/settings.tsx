@@ -356,8 +356,8 @@ function Preferences({settings,notify,section,reference}:{settings:Settings,noti
       </section>
       <section className="panel stack shortcut-flow"><h2>查詢健康資料</h2>
         <Field label="健康查詢捷徑名稱"><input required value={draft.readShortcut} onChange={e => patch({readShortcut:e.target.value})}/></Field>
-        <ol><li>執行查詢捷徑，在 iPhone 選擇日期與來源。</li><li>取得 JSON 後，回到健康數據的「更新資料」。</li><li>貼上或選取 JSON，檢查預覽再匯入。</li></ol>
-        <div className="button-row"><a className="button" href={shortcut(settings.readShortcut)}>開啟已儲存的查詢捷徑</a><a className="button plain" href="#health/update">更新資料</a></div>
+        <ol><li>執行查詢捷徑，在 iPhone 選擇日期與來源。</li><li>取得 JSON 後，回到健康數據的「更新 Apple 健康」。</li><li>貼上或選取 JSON，檢查預覽再匯入。</li></ol>
+        <div className="button-row"><a className="button" href={shortcut(settings.readShortcut)}>開啟已儲存的查詢捷徑</a><a className="button plain" href="#health/update">更新 Apple 健康</a></div>
       </section>
       <button type="button" className="button" onClick={() => setGuide(true)}>查看 iOS 捷徑教學</button>
     </>}
