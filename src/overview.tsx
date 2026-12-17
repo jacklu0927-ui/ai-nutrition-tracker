@@ -49,8 +49,7 @@ function DailyCompletion({date, add}: {date:string, add:()=>void}) {
     if (completed) add()
   })
   return <form className="stack daily-completion" data-completed={completed} onSubmit={submit.submit}>
-    {completed ? <strong>已完成當日飲食紀錄</strong> :
-      <p className="muted">確認當日食物及飲料皆已記錄後，即可標記完成。</p>}
+    {completed && <strong>已完成當日飲食紀錄</strong>}
     <div><button className="button" disabled={!status || submit.busy}>{completed ? '繼續補登飲食' : '完成當日飲食紀錄'}</button></div>
     <Warning message={submit.error}/>
   </form>
@@ -100,7 +99,7 @@ export function Dashboard({date, calendarToday, change, settings, foods, add, in
     <div className="dashboard-grid">
       <NutritionSummary foods={daily} {...{settings,date,calendarToday}} settingsLink={() => navigate('settings/goals')} details={openNutrition}/>
       <section className="quick-panel">
-        <button className="button primary w-full" onClick={ingest} aria-label="匯入 AI 飲食紀錄"><span><strong>匯入 AI 飲食紀錄</strong><br/><small>從 AI 匯入營養分析結果</small></span><ChevronRight size={17}/></button>
+        <button className="button primary w-full" onClick={ingest} aria-label="匯入 AI 飲食紀錄"><strong>匯入 AI 飲食紀錄</strong><ChevronRight size={17}/></button>
         <button className="quick-link" onClick={add}><strong>手動新增飲食</strong><ChevronRight size={17}/></button>
         <button className="quick-link" onClick={library}><strong>常用與收藏</strong><ChevronRight size={17}/></button>
       </section>
@@ -122,7 +121,7 @@ export function Dashboard({date, calendarToday, change, settings, foods, add, in
       </section>
       <section className="panel span-all daily-food">
         <div className="section-heading"><div><h2>當日飲食</h2></div><button className="button push" onClick={() => navigate('history')}>查看紀錄 <ArrowRight size={15}/></button></div>
-        {daily.length === 0 ? <Empty icon={<Utensils size={23}/>} title="這一天還沒有飲食紀錄">可從上方新增飲食或匯入 JSON。</Empty> : <>
+        {daily.length === 0 ? <Empty icon={<Utensils size={23}/>} title="這一天還沒有飲食紀錄"/> : <>
           <Meals foods={daily} settings={settings} open={open} openMeal={openMeal}/>
           <DailyCompletion key={date} date={date} add={add}/>
         </>}
@@ -183,7 +182,7 @@ export function History({date, calendarToday, change, foods, settings, open, ope
       </div>)}</dl>
     </section>
     <div className="history-actions">
-      <button className="button primary history-import" aria-label="匯入 AI 飲食紀錄" onClick={ingest}><strong>匯入 AI 飲食紀錄</strong><small>從 AI 匯入營養分析結果</small></button>
+      <button className="button primary history-import" aria-label="匯入 AI 飲食紀錄" onClick={ingest}><strong>匯入 AI 飲食紀錄</strong></button>
       <button className="button" onClick={add}>手動新增飲食</button>
       <button className="button" onClick={library}>常用與收藏</button>
     </div>
@@ -213,7 +212,7 @@ export function History({date, calendarToday, change, foods, settings, open, ope
         {mode === '每週' ? week.map(day => <div key={day} className="history-day"><h3>{longDate(day)} <small className="muted">{isComplete(day) ? '已完成' : list.some(f => f.date === day) ? '尚未完成' : '未記錄'}</small></h3><Meals foods={list.filter(f => f.date === day)} settings={settings} open={open} openMeal={openMeal} rich/></div>) :
           grouped.length ? grouped.map(day => <div className="history-day" key={day}>{mode === '搜尋' && <h3>{dateLabel(day)}</h3>}<Meals foods={list.filter(f => f.date === day)} settings={settings} open={open} openMeal={openMeal} rich/></div>) :
           <Empty icon={<Utensils size={22}/>} title={mode === '搜尋' ? '沒有符合條件的飲食' : '尚未記錄飲食'}>
-            {mode === '搜尋' ? <button className="button plain" onClick={() => {setSearch('');clearFilters()}}>清除搜尋</button> : '可從上方匯入 AI 分析結果、手動新增或選用常用食物。'}
+            {mode === '搜尋' && <button className="button plain" onClick={() => {setSearch('');clearFilters()}}>清除搜尋</button>}
           </Empty>}
         {(mode === '日曆' || mode === '每日') && list.length > 0 && <DailyCompletion key={date} date={date} add={add}/>}
       </section>

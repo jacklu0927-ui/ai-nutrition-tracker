@@ -366,7 +366,6 @@ html:has(dialog[open]),body:has(dialog[open]) {overflow:hidden;overscroll-behavi
 .quick-panel {border-radius:var(--radius-panel);background:var(--panel);border:1px solid var(--line)}
 .quick-panel .primary {display:flex;justify-content:space-between;text-align:left;padding:var(--space-4);border-radius:var(--radius-panel) var(--radius-panel) 0 0;background:linear-gradient(115deg,var(--forest-deep),var(--forest))}
 .quick-panel .primary strong {font-size:1rem}
-.quick-panel .primary small {color:var(--forest-muted);font-size:.81rem}
 .quick-panel .quick-link {padding-inline:var(--space-4)}
 .health-summary {background:linear-gradient(123deg,var(--health-start),var(--health-end))}
 .body-summary {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding-block:var(--space-2)}

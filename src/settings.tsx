@@ -65,10 +65,10 @@ function useSettingsExit(dirty:boolean) {
   return confirmation
 }
 
-function SettingsHeading({title,children,back}: {title:string,children?:ReactNode,back?:boolean}) {
+function SettingsHeading({title,back}: {title:string,back?:boolean}) {
   return <header className="analysis-heading settings-heading">
     {back && <a href="#settings" className="settings-back"><ChevronLeft size={17}/>返回設定</a>}
-    <h1>{title}</h1>{children && <p>{children}</p>}
+    <h1>{title}</h1>
   </header>
 }
 
@@ -179,7 +179,7 @@ function Storage({settings,notify,analysis}: {settings:Settings,notify:Notify,an
         setStorage(!navigator.storage?.persist ? '瀏覽器未提供持久儲存選項' : await navigator.storage.persist() ? '瀏覽器已授予持久儲存' : '瀏覽器未授予持久儲存')
       })}>啟用持久儲存</button>
     </div>{storage && <p role="status">{storage}</p>}
-      <p className="muted">資料保存在此裝置的瀏覽器中。持久儲存可降低瀏覽器自動清理資料的機會。App 沒有另外加密這些資料。</p>
+      <p className="muted">持久儲存可降低瀏覽器自動清除資料的風險。本機資料未另行加密。</p>
     </section>
     <section className="panel stack settings-danger"><h2>清除本機資料</h2><p>清除資料會移除這個瀏覽器中的飲食、健康資料、照片與設定。</p>
       <button className="button danger" disabled={busy} onClick={async () => {
@@ -348,15 +348,15 @@ function Preferences({settings,notify,section,reference}:{settings:Settings,noti
       ] as const).map(([key,label,Icon]) => <button type="button" key={key} aria-pressed={draft.theme === key} onClick={() => patch({theme:key})}><Icon size={16}/>{label}</button>)}</div>
     </section>}
     {section === 'shortcuts' && <>
-      <Notice>App 透過 iPhone 捷徑交換資料，健康資料權限由 iOS 管理。啟動捷徑後，請在 Apple 健康核對實際結果。</Notice>
+      <Notice>健康資料權限由 iOS 管理。</Notice>
       <section className="panel stack shortcut-flow"><h2>寫入飲食紀錄</h2>
         <Field label="飲食寫入捷徑名稱"><input required value={draft.writeShortcut} onChange={e => patch({writeShortcut:e.target.value})}/></Field>
-        <ol><li>開啟一筆飲食紀錄，點選「寫入 Apple 健康」。</li><li>使用該筆飲食的 JSON 執行捷徑。</li><li>核對 Apple 健康後回到 App，確認寫入結果。</li></ol>
+        <p>從單筆飲食執行寫入後，請先到 Apple 健康核對，再回 App 確認。</p>
         <a className="button" href="#history">前往飲食紀錄測試寫入</a>
       </section>
       <section className="panel stack shortcut-flow"><h2>查詢健康資料</h2>
         <Field label="健康查詢捷徑名稱"><input required value={draft.readShortcut} onChange={e => patch({readShortcut:e.target.value})}/></Field>
-        <ol><li>執行查詢捷徑，在 iPhone 選擇日期與來源。</li><li>取得 JSON 後，回到健康數據的「更新 Apple 健康」。</li><li>貼上或選取 JSON，檢查預覽再匯入。</li></ol>
+        <p>先在 iPhone 捷徑選擇日期及來源，再匯入捷徑產生的 JSON。</p>
         <div className="button-row"><a className="button" href={shortcut(settings.readShortcut)}>開啟已儲存的查詢捷徑</a><a className="button plain" href="#health/update">更新 Apple 健康</a></div>
       </section>
       <button type="button" className="button" onClick={() => setGuide(true)}>查看 iOS 捷徑教學</button>
@@ -420,7 +420,7 @@ function Preferences({settings,notify,section,reference}:{settings:Settings,noti
             <NumberField label="手動 BMR（大卡）" positive value={overrides.bmr_kcal} change={value => editReading('bmr_kcal',value)}/>
             {Object.hasOwn(overrides,'bmr_kcal') && <button type="button" className="button" onClick={() => {restoreReading('bmr_kcal');showSuggestion()}}>恢復自動引用基礎代謝率</button>}
             <NumberField label="手動 TDEE（大卡）" positive value={draft.tdee} change={tdee => {patch({tdee});showSuggestion()}}/>
-            <p>BMR {fmtAmount(estimate.bmr,'bmr_kcal','大卡')} · {estimate.source}。TDEE 採{estimate.manualTdee ? '手動值' : ' BMR × ' + draft.factor}。</p>
+            {!estimate.manualTdee && <p>TDEE 估算：BMR × {draft.factor}。</p>}
             <p>Mifflin–St Jeor 成人公式：10 × 體重（公斤）＋ 6.25 × 身高（公分）− 5 × 年齡＋性別係數（男 +5、女 −161）。</p>
             <p>建議熱量依管理模式調整 TDEE。脂肪約占 30%，蛋白質占 20% 至 25%，其餘由碳水化合物補足。</p>
             <dl>{[...sourceGroups].map(([source,labels]) => <div key={source}><dt>{source}</dt><dd>{labels.join('、')}</dd></div>)}</dl>
@@ -487,7 +487,7 @@ function PromptPage() {
       {([['food','單筆飲食分析'],['history','歷史紀錄分析']] as const).map(([key,label]) =>
         <button key={key} type="button" aria-pressed={prompt === key} onClick={() => {setPrompt(key);if (key === 'food') setFoodText(foodPrompt());setFeedback('');setProblem('')}}>{label}</button>)}
     </div>
-    <p className="muted">{prompt === 'food' ? '貼到能輸出 JSON 的 AI 服務，附上餐點或食品標示，取得結果後再匯入飲食紀錄。' : '搭配「資料與備份」匯出的飲食或健康紀錄，交由相容的 AI 服務分析。'}</p>
+    <p className="muted">{prompt === 'food' ? '將指令與餐點資料傳給相容 AI。' : '搭配「資料與備份」匯出的飲食或健康紀錄。'}</p>
     <button className="button primary" onClick={async () => {
       setProblem('');setFeedback('')
       const text = prompt === 'food' ? foodPrompt() : content
@@ -506,7 +506,6 @@ function AboutPage() {
     <section className="panel stack settings-about"><h2>AI 飲食管理</h2><dl className="settings-readings">
       <div><dt>應用程式版本</dt><dd>{version}</dd></div><div><dt>本機資料格式版本</dt><dd>v{DB_VERSION}</dd></div>
     </dl><p className="muted">飲食、健康紀錄與設定儲存在目前裝置。首次開啟並快取完成後，可離線使用。</p></section>
-    <section className="panel stack"><h2>安裝 App</h2><p>iPhone 或 iPad 可在 Safari 開啟 HTTPS 網址，從分享選單選擇「加入主畫面」。</p><p className="muted">Android 或 Windows 可使用支援 PWA 的瀏覽器安裝。</p></section>
   </div>
 }
 
@@ -519,7 +518,7 @@ export function SettingsPage({settings,notify}: {settings:Settings,notify:Notify
   const bodyPreview = ([['height_cm','公分'],['weight_kg','公斤'],['body_fat_percent','%']] as const)
     .flatMap(([key,unit]) => {const value = bodyValue(key);return value == null ? [] : [bodyLabels[key].split('（')[0] + ' ' + fmtAmount(value,key,unit)]})
   return <div className="settings-page stack">
-    {section ? <SettingsHeading title={sections[section]} back>{section === 'goals' ? '依身體資料與活動程度整理每日目標。' : undefined}</SettingsHeading> :
+    {section ? <SettingsHeading title={sections[section]} back/> :
       <SettingsHeading title="設定"/>}
     {!section && <div className="stack settings-hub">
       <section className="panel settings-feature"><h2>個人與目標</h2>

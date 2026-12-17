@@ -246,8 +246,7 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
         </section>}
         <section className="panel stack"><div className="between wrap"><h2>每日營養比較</h2><DateSwitch date={date} change={changeDate}/></div>
           <Field label="健康資料來源"><select value={source} onChange={e => setSource(e.target.value)}><option value="">自動選擇資料來源</option>{sources.map(s => <option key={s}>{s}</option>)}</select></Field>
-          <p className="muted">差值＝Apple 健康 − App。</p>
-          <div className="table-wrap"><table><thead><tr><th>項目</th><th>App 飲食</th><th>Apple 健康</th><th>差值</th></tr></thead><tbody>{appleKeys.map(k => {
+          <div className="table-wrap health-nutrition-comparison"><table><thead><tr><th>項目</th><th>App 飲食</th><th>Apple 健康</th><th>差值<small>Apple 健康 − App</small></th></tr></thead><tbody>{appleKeys.map(k => {
             const row = n[k], apple = row?.[k] ?? null, app = local[k]
             const amount = (v:number|null) => fmtAmount(v,k,displayUnit(k))
             return <tr key={k}><th>{names[k]}</th><td>{amount(app)}</td><td>{amount(apple)}{row && <small>{row.source} · {row.completeness === 'complete' ? '完整' : row.completeness === 'partial' ? '部分' : '完整性未知'}</small>}</td><td>{app != null && apple != null ? amount(apple-app) : '—'}</td></tr>
@@ -303,7 +302,7 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
         {historyLatest && <small>{measurementDate(historyLatest)} · {historyLatest.source}</small>}
         {history !== 'all' && <HealthSparkline points={historyPoints.slice(-30)}/>}
       </section>
-      {!historyRows.length && <Empty icon={<Scale size={22}/>} title="尚無身體測量">可從上方新增測量紀錄。</Empty>}
+      {!historyRows.length && <Empty icon={<Scale size={22}/>} title="尚無身體測量"/>}
       {[...monthly].map(([month,items]) => <section className="panel history-month" key={month}><h2>{month.slice(0,4)} 年 {Number(month.slice(5))} 月</h2>
         {items.map(row => {
           const metrics = rowSummary(row)

@@ -80,7 +80,7 @@ export function FoodEditor({initial, settings, close, notify, persisted = false,
         <Field label="飲食建議"><textarea rows={2} value={food.advice} onChange={e => change({advice:e.target.value})}/></Field>
         <Field label="備註"><textarea rows={2} value={food.notes} onChange={e => change({notes:e.target.value})}/></Field>
       </div></details>
-      {persisted && <Notice>這裡的變更只會儲存在 App。Apple 健康中的樣本需在 Apple 健康自行管理。</Notice>}
+      {persisted && <Notice>修改此紀錄後，Apple 健康中的樣本需另外更新。</Notice>}
       <Warning message={submit.error}/>
     </form>
   </Modal>{confirmation}</>

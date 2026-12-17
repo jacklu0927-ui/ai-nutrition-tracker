@@ -49,11 +49,8 @@
 .health-preview-counts > div {background:var(--soft);padding:var(--space-2) var(--space-3);border-radius:var(--radius-sm)}
 .health-preview-counts dt {font-size:.83rem;color:var(--muted)}
 .health-preview-counts dd {margin:0;font-weight:700;font-variant-numeric:tabular-nums}
-.trend-date-label {display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--space-2);font-size:.83rem;font-variant-numeric:tabular-nums}
-.trend-date-label > strong {white-space:nowrap}
-.trend-date-label details {font-weight:450}
-.trend-date-label summary {min-height:0;padding:3px 0;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
-.trend-date-label details p {max-width:22ch;font-size:.8rem}
+.trend-date-label {font-size:.83rem;font-variant-numeric:tabular-nums}
+.health-nutrition-comparison th small {display:block;font-weight:500;color:var(--muted)}
 .trend-filter-button {align-self:flex-end}
 .trend-analysis .chart-frame {height:225px}
 .trend-stat-grid [data-primary=true] {grid-column:1/-1;background:color-mix(in srgb,var(--metric-tone) var(--nutrient-tint),var(--nutrient-surface));padding:var(--space-2) var(--space-3)}

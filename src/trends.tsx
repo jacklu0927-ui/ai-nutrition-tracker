@@ -130,7 +130,6 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
   }}}/>
   const dateLabel = data && <div className="trend-date-label">
     <strong>{range.start.replaceAll('-','/')} 至 {range.end.replaceAll('-','/')}</strong>
-    <details><summary>時間說明</summary><p>使用台灣時間，統計包含起訖兩日。</p></details>
   </div>
   const available = metrics.filter(key => key !== metric && series?.get(key)?.some(numeric))
   const unavailable = metrics.filter(key => key !== metric && !series?.get(key)?.some(numeric))
@@ -186,7 +185,7 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
           <details key={(detailMetric ?? 'main') + range.start + range.end} open={detailMetric && data.length <= 7 ? true : undefined}><summary>查看逐日數值</summary>
             <div className="table-wrap"><table><thead><tr><th>日期</th><th>數值</th>{hasGoal && <th>當日目標</th>}<th>來源與完整性</th></tr></thead><tbody>{(mode === 'body' ? valid : data).map(r => <tr key={r.date}><td>{r.date}</td><td>{reading(r.value)}</td>{hasGoal && <td>{r.goal == null ? '—' : reading(r.goal)}</td>}<td>{[r.detail,r.quality].filter(Boolean).join(' · ') || '—'}</td></tr>)}</tbody></table></div>
           </details>
-        </> : <Empty icon={<Activity size={23}/>} title="此期間沒有可繪製的資料">記錄或匯入數據後，這裡會顯示趨勢。</Empty>}
+        </> : <Empty icon={<Activity size={23}/>} title="此期間沒有可繪製的資料"/>}
       </section>
   return <div className="analysis-page stack">
     <header className="analysis-heading"><h1>趨勢分析</h1>
