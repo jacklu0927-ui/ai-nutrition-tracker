@@ -648,11 +648,14 @@ test('常用食物換算、照片與身體測量編輯', async ({page}) => {
   await page.getByLabel('體重（公斤）',{exact:true}).fill('70')
   await page.getByRole('checkbox',{name:'以身高與體重計算 BMI'}).check()
   await page.getByRole('button',{name:'儲存身體數據'}).click()
-  await expect(page.getByText('BMI · 計算值')).toBeVisible()
+  const bmi = page.getByRole('button',{name:/^BMI /})
+  await expect(bmi).toHaveAccessibleName('BMI 23.7 紀錄內計算值')
   await page.getByRole('button',{name:'編輯身體數據'}).click()
   await page.getByLabel('體重（公斤）',{exact:true}).fill('71')
   await page.getByRole('button',{name:'儲存身體數據'}).click()
   await expect(page.getByText(/71\.0 公斤/)).toBeVisible()
+  // 71 ÷ 1.72² is just below the threshold, even though it rounds to 24.0.
+  await expect(bmi).toHaveAccessibleName('BMI < 24 紀錄內計算值')
   await expect(page.getByRole('button',{name:'健康檢查',exact:true})).toHaveCount(0)
 })
 for (const [width,height] of [[375,812],[390,844],[402,874],[430,932],[768,1024],[1920,1080]]) {

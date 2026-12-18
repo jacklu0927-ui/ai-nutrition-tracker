@@ -1,5 +1,5 @@
 {
-  "name": "ai-nutrition-tracker", "private": true, "version": "2.3.1", "type": "module",
+  "name": "ai-nutrition-tracker", "private": true, "version": "2.3.2", "type": "module",
   "engines": {"node": "^22.12.0 || ^24.0.0"},
   "scripts": {"dev":"vite","build":"tsc --noEmit && vite build","preview":"vite preview","test":"vitest run","test:e2e":"playwright test","typecheck":"tsc --noEmit"},
   "dependencies": {"@tailwindcss/vite":"4.1.18","dexie":"4.2.1","dexie-react-hooks":"4.2.0","lucide-react":"0.562.0","react":"19.2.3","react-dom":"19.2.3","recharts":"3.6.0","tailwindcss":"4.1.18","zod":"4.6.7"},

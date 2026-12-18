@@ -1,4 +1,4 @@
-# AI 飲食管理 V2.3.1 · AI Nutrition Tracker
+# AI 飲食管理 V2.3.2 · AI Nutrition Tracker
 
 適用於 iPhone、Android 平板和 Windows 的台灣繁體中文個人飲食管理 PWA。應用程式將飲食、照片、設定和健康資料保存在該瀏覽器的 IndexedDB。首次載入正式版並完成快取後，可離線記錄、查看、匯入、匯出及還原。
 
@@ -81,4 +81,4 @@ GitHub Pages 的網站網址可能公開。使用者在瀏覽器記錄的 Indexe
 - Apple 健康匯入會列出辨識的別名及衝突。舊版 JSON 中的運動紀錄會略過，仍可匯入營養及身體測量。
 - 健檢管理入口已移除；既有健檢與照片仍包含在完整備份中。IndexedDB v3 升級保留所有資料表；舊反式脂肪與添加糖設定維持未知。
 
-完整變更請見 [V2.3.1 開發紀錄](DEVELOPMENT_LOG.md#v231)。
+完整變更請見 [V2.3.2 開發紀錄](DEVELOPMENT_LOG.md#v232)。

@@ -7,6 +7,16 @@ type ReleaseNote = {
 // Add new releases at the top and keep the published entries below them.
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    version: '2.3.2',
+    date: '2026-12-19',
+    changes: [
+      '同步各頁身體數據，提供成人 BMI 分級。',
+      '改善 AI 飲食指令與營養估算，日期不明可在預覽補選。',
+      '新增 AI 身體數據匯入，可用體脂計截圖或測量報告整理紀錄。',
+      '精簡介面說明，新增可離線查看的版本與更新紀錄。',
+    ],
+  },
+  {
     version: '2.3.1',
     date: '2026-12-17',
     changes: [
