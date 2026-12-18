@@ -29,6 +29,12 @@
 .settings-readings dt {min-width:0;overflow-wrap:anywhere;font-size:.88rem}
 .settings-readings small {margin-top:3px}
 .settings-readings dd {margin:0;flex:none;font-weight:720;font-variant-numeric:tabular-nums}
+.release-history details + details {border-block-start:1px solid var(--line)}
+.release-history summary > span {font-variant-numeric:tabular-nums}
+.release-history summary > :is(small,time) {display:inline-block;margin-inline-start:var(--space-2);color:var(--muted);font-size:.8rem;font-weight:550}
+.release-history summary > small {color:var(--accent-strong)}
+.release-history ul {margin:0;padding:0 0 var(--space-3) var(--space-5)}
+.release-history li + li {margin-block-start:var(--space-1)}
 .settings-personal-line {margin:0}
 .settings-body-summary {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-2);margin:0}
 .settings-body-summary > div {min-width:0;background:var(--soft);border-radius:var(--radius-control);padding:var(--space-2);overflow-wrap:anywhere}

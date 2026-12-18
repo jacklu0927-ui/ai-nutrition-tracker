@@ -671,7 +671,7 @@ for (const [width,height] of [[375,812],[390,844],[402,874],[430,932],[768,1024]
       const navTargets = await page.getByRole('navigation').filter({visible:true}).getByRole('link').evaluateAll(nodes => nodes.map(n => [n.getBoundingClientRect().width,n.getBoundingClientRect().height]))
       for (const [w,h] of navTargets) {expect(w).toBeGreaterThanOrEqual(44);expect(h).toBeGreaterThanOrEqual(44)}
     }
-    for (const label of ['個人資料','營養目標','外觀','餐別','AI 飲食分析提示詞','Apple 健康與捷徑','資料與備份','關於']) {
+    for (const label of ['個人資料','營養目標','外觀','餐別','AI 飲食分析提示詞','Apple 健康與捷徑','資料與備份','版本與更新紀錄']) {
       await page.getByRole('button',{name:label,exact:true}).click()
       await expect(page.getByRole('heading',{name:label,level:1,exact:true})).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
@@ -1534,6 +1534,57 @@ test('UI03 趨勢詳情、健康匯入與測量歷史', async ({page,browserName
   await page.getByRole('button',{name:'身體數據',exact:true}).click()
   await expect(page.locator('.trend-latest .body-change')).toContainText('0.4 公斤')
   await expect(page.getByRole('button',{name:'日常活動',exact:true})).toHaveCount(0)
+})
+
+test('R13 版本與更新紀錄依正式版本排列，支援展開、深色和離線', async ({page,context,browserName}) => {
+  const {version} = JSON.parse(await readFile('package.json','utf8')) as {version:string}
+  await page.setViewportSize({width:390,height:844})
+  await page.emulateMedia({colorScheme:'light',reducedMotion:'reduce'})
+  await page.goto('./')
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state),{timeout:10000}).toBe('activated')
+  const capture = async (name:string) => {
+    if (browserName === 'chromium' && process.env.PW_CAPTURE_RELEASE_NOTES) {
+      const close = page.getByRole('button',{name:'關閉離線通知'})
+      if (await close.isVisible()) await close.click()
+      await page.screenshot({path:'outputs/v232-release-notes/' + name + '.png',animations:'disabled'})
+    }
+  }
+  await nav(page,'設定').click()
+  const entry = page.getByRole('button',{name:'版本與更新紀錄',exact:true})
+  await expect(entry).toContainText('版本 ' + version)
+  await entry.scrollIntoViewIfNeeded()
+  await capture('settings')
+  await entry.click()
+  const history = page.getByRole('region',{name:'正式版本更新紀錄'})
+  const entries = history.locator('details')
+  const known = ['2.3.1','2.3.0','2.2.0','1.0.0']
+  const expected = [version,...known.filter(item => item !== version)]
+  await expect(entries.locator('summary > span')).toHaveText(expected.map(item => 'V' + item))
+  await expect(history.locator('details[open]')).toHaveCount(1)
+  await expect(entries.first().locator('ul')).toBeVisible()
+  for (const card of await entries.all()) {
+    const count = await card.locator('li').count()
+    expect(count).toBeGreaterThanOrEqual(1)
+    expect(count).toBeLessThanOrEqual(5)
+  }
+  await entries.nth(1).locator('summary').click()
+  await expect(entries.nth(1).locator('ul')).toBeVisible()
+  await expect(entries.nth(2).locator('ul')).toBeHidden()
+  await capture('history')
+  await entries.nth(1).locator('summary').click()
+  await expect(entries.nth(1).locator('ul')).toBeHidden()
+  await page.emulateMedia({colorScheme:'dark'})
+  await expect(page.locator('html')).toHaveAttribute('data-palette','dark')
+  await page.setViewportSize({width:375,height:812})
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
+  await capture('dark')
+  await context.setOffline(true)
+  await page.reload()
+  await expect(history).toBeVisible()
+  await expect(entries.first().locator('ul')).toBeVisible()
+  await expect(history.locator('details[open]')).toHaveCount(1)
+  await entries.last().locator('summary').click()
+  await expect(entries.last().locator('ul')).toBeVisible()
 })
 
 test('UI04 設定導覽、個人覆寫、營養建議與整合工具', async ({page,browserName}) => {

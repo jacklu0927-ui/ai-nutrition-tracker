@@ -13,13 +13,14 @@ import { clearDatabase, createBackup, db, DB_VERSION, inspectBackup, markBackup,
 import { clipboardWrite, csv, download, readFile } from './files'
 import { Field, Modal, Notice, NumberField, NutrientFields, RangePicker, Warning, useConfirmation, useSubmit, type Notify } from './ui'
 import { version } from '../package.json'
+import { releaseNotes } from './release-notes'
 import shortcutGuide from '../IOS_SHORTCUTS_SETUP.md?raw'
 import analysisPrompt from '../CHATGPT_ANALYSIS_PROMPT.md?raw'
 import { foodPrompt } from './food-prompt'
 
 const sections = {
   profile:'個人資料', goals:'營養目標', appearance:'外觀', meals:'餐別',
-  prompts:'AI 飲食分析提示詞', shortcuts:'Apple 健康與捷徑', storage:'資料與備份', about:'關於',
+  prompts:'AI 飲食分析提示詞', shortcuts:'Apple 健康與捷徑', storage:'資料與備份', about:'版本與更新紀錄',
 } as const
 type Section = keyof typeof sections
 type PreferenceSection = 'profile'|'goals'|'appearance'|'meals'|'shortcuts'
@@ -506,6 +507,18 @@ function AboutPage() {
     <section className="panel stack settings-about"><h2>AI 飲食管理</h2><dl className="settings-readings">
       <div><dt>應用程式版本</dt><dd>{version}</dd></div><div><dt>本機資料格式版本</dt><dd>v{DB_VERSION}</dd></div>
     </dl><p className="muted">飲食、健康紀錄與設定儲存在目前裝置。首次開啟並快取完成後，可離線使用。</p></section>
+    <section className="panel release-history" aria-label="正式版本更新紀錄">
+      {releaseNotes.map(release => {
+        const current = release.version === version
+        return <details key={release.version} open={current || undefined}>
+          <summary>
+            <span>V{release.version}</span>{current && <small>目前版本</small>}
+            {release.date && <time dateTime={release.date}>{release.date}</time>}
+          </summary>
+          <ul>{release.changes.map(change => <li key={change}>{change}</li>)}</ul>
+        </details>
+      })}
+    </section>
   </div>
 }
 
