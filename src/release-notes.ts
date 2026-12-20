@@ -7,6 +7,17 @@ type ReleaseNote = {
 // Add new releases at the top and keep the published entries below them.
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    version: '2.3.3',
+    date: '2026-12-20',
+    changes: [
+      '改善每週飲食紀錄、食物收藏、份量換算與自訂食物管理。',
+      '保留每日正式營養目標，改善歷史分析及趨勢查看。',
+      '整合身體數據與測量紀錄管理，精簡健康及 Apple 健康操作。',
+      '新增 App 重新整理、未儲存內容保護及手機輸入改善。',
+      '新增離線使用手冊、功能情境說明及首次使用引導。',
+    ],
+  },
+  {
     version: '2.3.2',
     date: '2026-12-19',
     changes: [

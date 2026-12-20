@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { CalendarDays, ChevronLeft, ChevronRight, ClipboardPaste, FileJson, ImagePlus, X } from 'lucide-react'
+import { beginReloadOperation } from './reload-guard'
 import { db, photoBlob } from './db'
 import { errorText, keys, names, num, recent, shift, today, displayUnit, nutrientColor, technicalDetails, type Nutrition, type Range } from './domain'
 import { clipboardRead, compress, readFile } from './files'
 
 export const dateLabel = (s: string) => s.replaceAll('-', '/')
 export type Notify = (message: string) => void
-export function Modal({title, close, children, editor, submitId, saving, sheet, page, action, saveLabel = '儲存飲食'}: {
-  title:string, close:()=>void, children:ReactNode, editor?:boolean, submitId?:string, saving?:boolean, sheet?:boolean, page?:boolean, action?:ReactNode, saveLabel?:string,
+export function Modal({title, close, children, editor, submitId, saving, sheet, page, action, pageChrome = true, saveLabel = '儲存飲食'}: {
+  title:string, close:()=>void, children:ReactNode, editor?:boolean, submitId?:string, saving?:boolean, sheet?:boolean, page?:boolean, action?:ReactNode, pageChrome?:boolean, saveLabel?:string,
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -47,12 +48,12 @@ export function Modal({title, close, children, editor, submitId, saving, sheet, 
     const animation = dialog.animate([{transform:'translateY(0)'},{transform:'translateY(100%)'}],{duration:180,easing:'ease-in',fill:'forwards'})
     void animation.finished.then(close,() => {})
   }
-  if (page) return <dialog ref={ref} className="dialog food-page" onCancel={e => {e.preventDefault();close()}} aria-label={title}>
-    <header className="food-page-bar"><div className="food-page-bar-inner">
+  if (page) return <dialog ref={ref} className={pageChrome ? "dialog food-page" : "dialog food-page onboarding-dialog"} onCancel={e => {e.preventDefault();close()}} aria-label={title}>
+    {pageChrome && <header className="food-page-bar"><div className="food-page-bar-inner" data-editor-actions={editor && !!action || undefined}>
       <button type="button" aria-label={editor ? undefined : '關閉'} className="button plain" onClick={close}><ChevronLeft size={19}/>{editor ? '取消' : '返回'}</button>
       {editor && <span>{title}</span>}
-      {editor ? <button type="submit" form={submitId} disabled={saving} className="button primary" aria-label={saveLabel}>{saving ? '儲存中' : '儲存'}</button> : action}
-    </div></header>
+      {editor ? <>{action}<button type="submit" form={submitId} disabled={saving} className="button primary" aria-label={saveLabel}>{saving ? '儲存中' : '儲存'}</button></> : action}
+    </div></header>}
     <div className="food-page-content">{children}</div>
   </dialog>
   return <dialog ref={ref} className={editor ? "dialog editor-dialog" : sheet ? "dialog choice-sheet" : "dialog"} onCancel={e => { e.preventDefault(); dismiss() }} aria-label={title}>
@@ -95,15 +96,20 @@ export function LocalDateField({label,value,change,time,required}: {label:string
       onChange={e => change(e.target.value)}/>
   </span></Field>
 }
-export function NumberField({label, value, change, positive = false}: {label:string, value:number | null | undefined, change:(n:number|null)=>void, positive?:boolean}) {
-  return <Field label={label}><input type="number" inputMode="decimal" step="any" min={positive ? '0.000001' : '0'} placeholder="未填寫" value={value ?? ''} onChange={e => change(num(e.target.value))}/></Field>
+export function Toggle({label,caption,checked,change}: {label:string,caption?:string,checked:boolean,change:(checked:boolean)=>void}) {
+  return <label className="setting-toggle"><span>{caption ?? label}</span><input type="checkbox" role="switch" aria-label={label}
+    checked={checked} onChange={event => change(event.target.checked)}/><span className="setting-toggle-track" aria-hidden="true"/></label>
+}
+export function NumberField({label, value, change, positive = false,placeholder = "未填寫"}: {label:string, value:number | null | undefined, change:(n:number|null)=>void, positive?:boolean,placeholder?:string}) {
+  return <Field label={label}><input type="number" inputMode="decimal" step="any" min={positive ? '0.000001' : '0'} placeholder={placeholder} value={value ?? ''} onChange={e => change(num(e.target.value))}/></Field>
 }
 export function NutrientFields({value, change, fields = keys}: {value: Nutrition, change:(v:Partial<Nutrition>)=>void, fields?:readonly (typeof keys[number])[]}) {
   return <div className="nutrient-inputs">{fields.map(key => <div className="nutrient-field" key={key} style={{borderInlineStartColor:nutrientColor(key)}}>
     <NumberField label={names[key] + '（' + displayUnit(key) + '）'} value={value[key]} change={n => change({[key]: n})}/>
   </div>)}</div>
 }
-export function Empty({icon, title, children}: {icon:ReactNode, title:string, children?:ReactNode}) {
+export function Empty({icon, title, children, onClick}: {icon:ReactNode, title:string, children?:ReactNode, onClick?:()=>void}) {
+  if (onClick) return <button type="button" className="empty empty-action" onClick={onClick} aria-label={title + '，手動新增飲食'}><span className="empty-icon" aria-hidden="true">{icon}</span><strong>{title}</strong></button>
   return <div className="empty"><div className="empty-icon">{icon}</div><strong>{title}</strong>{children && <div className="muted">{children}</div>}</div>
 }
 export function Notice({children}: {children:ReactNode}) { return <p className="notice">{children}</p> }
@@ -164,9 +170,10 @@ export function useSubmit(onSubmit: () => Promise<void>) {
     e?.preventDefault()
     if (lock.current) return
     lock.current = true
+    const done = beginReloadOperation()
     setBusy(true)
     setError('')
-    try { await onSubmit() } catch (e) { setError(errorText(e)) } finally { lock.current = false; setBusy(false) }
+    try { await onSubmit() } catch (e) { setError(errorText(e)) } finally { done(); lock.current = false; setBusy(false) }
   }
   return {error, busy, submit}
 }
@@ -188,7 +195,8 @@ export function PhotoField({photoId, blob, change, processing}: {
     setProblem('')
     setBusy(true)
     processing(true)
-    try { change(await compress(file)) } catch (e) { setProblem(errorText(e)) } finally { setBusy(false);processing(false) }
+    const done = beginReloadOperation()
+    try { change(await compress(file)) } catch (e) { setProblem(errorText(e)) } finally { done();setBusy(false);processing(false) }
   }
   return <div className="stack photo-field">
     {url && <img className="photo-preview" src={url} alt="本機照片預覽"/>}

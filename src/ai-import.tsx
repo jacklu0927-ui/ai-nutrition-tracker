@@ -1,12 +1,14 @@
 import { useEffect, useEffectEvent, useState, type ReactNode } from 'react'
+import { GuideButton } from './guide'
+import type { GuideTopic } from './guide-content'
 import { errorText } from './domain'
 import { clipboardWrite } from './files'
 import { Field, JsonInput, Modal, Warning } from './ui'
 
-export function AIImportLayout({title,phase,close,children}:{title:string;phase:number;close:()=>void;children:ReactNode}) {
+export function AIImportLayout({title,phase,close,children,topic}:{title:string;phase:number;close:()=>void;children:ReactNode;topic:GuideTopic}) {
   return <Modal title={title} page close={close}>
     <div className="stack food-import ai-import">
-      <header className="analysis-heading"><h1>{title}</h1></header>
+      <header className="analysis-heading"><div className="between wrap"><h1>{title}</h1><GuideButton topic={topic}/></div></header>
       <ol className="import-steps" aria-label="匯入進度">{['準備資料','確認內容','完成儲存'].map((step,index) =>
         <li key={step} data-done={index < phase || undefined} aria-current={phase === index ? 'step' : undefined}>{step}</li>)}</ol>
       {children}

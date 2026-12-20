@@ -1,3 +1,5 @@
+import { bodyLabels, displayUnit, keys, names } from './domain'
+
 export const MAX_TEXT = 10 * 1024 * 1024
 export async function readFile(file: File, limit = MAX_TEXT) {
   if (file.size > limit) throw Error('檔案大小超過限制')
@@ -52,4 +54,10 @@ export async function compress(file: File) {
   } finally {
     URL.revokeObjectURL(src)
   }
+}
+
+export function chineseCsv(rows: Record<string,unknown>[]) {
+  const labels: Record<string,string> = {kind:'類型',date:'日期',time:'時間',food:'食物名稱',meal:'餐別',quantity:'份量',unit:'單位',source:'資料來源',notes:'備註',advice:'飲食建議',status:'記錄狀態',estimated:'估算值',...bodyLabels}
+  for (const key of keys) labels[key] = names[key] + '（' + displayUnit(key) + '）'
+  return csv(rows.map(row => Object.fromEntries(Object.entries(row).map(([key,val]) => [labels[key] ?? key,val]))), rows.length ? undefined : ['日期'])
 }

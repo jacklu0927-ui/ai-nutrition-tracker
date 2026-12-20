@@ -1,4 +1,4 @@
-import {empty, energy, today, type Body, type Nutrient, type Settings} from './domain'
+import {empty, energy, keys, localParts, now, today, validDate, type Body, type Nutrient, type Settings} from './domain'
 
 const positive = (value:number|null|undefined): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0
 
@@ -26,7 +26,56 @@ export function suggestNutrition(plan:Settings['plan'], estimate:ReturnType<type
     trans_fat:Math.floor(target * .01 / 9 * 10) / 10,fiber:25,sodium:2000}
 }
 
-export function activeGoal(settings:Settings,key:Nutrient,date:string, currentDay = today()) {
-  if (settings.plan === '單純飲食紀錄' || date < (settings.goalsSince ?? currentDay)) return null
-  return settings.goals[key] ?? null
+const goalValues = ({plan,goals,addedSugar}:Settings) => ({plan,goals,addedSugar})
+export function goalHistory(settings:Settings) {
+  return settings.goalHistory ?? (settings.goalsSince && validDate.safeParse(settings.goalsSince).success
+    ? [{date:settings.goalsSince,savedAt:null,...goalValues(settings)}] : [])
+}
+
+export function goalsOn(settings:Settings,date:string,currentDay = today()) {
+  if (!settings.goalsSince && date >= currentDay) return settings
+  return goalHistory(settings).reduce<ReturnType<typeof goalHistory>[number]|undefined>((latest,row) =>
+    row.date <= date && (!latest || row.date > latest.date) ? row : latest,undefined)
+}
+
+export function activeGoal(settings:Settings,key:Nutrient,date:string,currentDay = today()) {
+  const active = goalsOn(settings,date,currentDay)
+  return active?.plan === '單純飲食紀錄' ? null : active?.goals[key] ?? null
+}
+
+export function dailyGoalReference(settings:Settings,date:string,currentDay = today()) {
+  const active = goalsOn(settings,date,currentDay)
+  if (!active) return null
+  return {
+    mode:active.plan,
+    effective_from:'date' in active ? active.date : null,
+    targets:active.plan === '單純飲食紀錄' ? null : active.goals,
+    added_sugar_g:active.plan === '單純飲食紀錄' ? null : active.addedSugar,
+  }
+}
+
+export function confirmGoals(current:Settings,next:Settings,savedAt = now()):Settings {
+  const history = goalHistory(current)
+  const changed = current.plan !== next.plan || current.addedSugar !== next.addedSugar ||
+    keys.some(key => current.goals[key] !== next.goals[key])
+  if (!changed && history.length) return {...next,goalHistory:history}
+  if (!changed && next.plan === '單純飲食紀錄') return next
+  const date = localParts(new Date(savedAt)).date
+  const newer = history.filter(row => row.date > date).sort((a,b) => b.date.localeCompare(a.date))[0]
+  return {...next,...(newer ? goalValues({...next,...newer}) : {}),goalsSince:newer?.date ?? date,
+    goalHistory:[...history.filter(row => row.date !== date),{date,savedAt,...goalValues(next)}]}
+}
+
+export function mergeGoalHistory(local:Settings,incoming:Settings):Settings {
+  const rows = new Map(goalHistory(local).map(row => [row.date,row]))
+  for (const row of goalHistory(incoming)) {
+    const existing = rows.get(row.date)
+    if (!existing || (existing.savedAt && row.savedAt && Date.parse(row.savedAt) > Date.parse(existing.savedAt))) rows.set(row.date,row)
+  }
+  const history = [...rows.values()].sort((a,b) => b.date.localeCompare(a.date))
+  const latest = history[0]
+  const unknownLocal = !local.goalsSince && (local.plan !== '單純飲食紀錄' || local.addedSugar != null || keys.some(key => local.goals[key] != null))
+  return latest && !unknownLocal
+    ? {...local,plan:latest.plan,goals:latest.goals,addedSugar:latest.addedSugar,goalsSince:latest.date,goalHistory:history}
+    : {...local,goalHistory:history}
 }

@@ -1,3 +1,4 @@
+import { useReloadDraft } from './reload-guard'
 import { useState } from 'react'
 import { AIImportInput,AIImportLayout } from './ai-import'
 import { aiBodyPrompt,previewBodyImport,type BodyImportDraft } from './ai-body'
@@ -8,6 +9,7 @@ import { Field,LocalDateField,NumberField,Notice,Warning,useSubmit,type Notify }
 export function AIBodyImport({close,notify}:{close:()=>void;notify:Notify}) {
   const [raw,setRaw] = useState('')
   const [rows,setRows] = useState<BodyImportDraft[]>([])
+  useReloadDraft(raw.length > 0 || rows.length > 0)
   const missingDate = rows.some(row => !validDate.safeParse(row.date).success)
   const missingValue = rows.some(row => !bodyKeys.some(key => row[key] != null))
   const submit = useSubmit(async () => {
@@ -15,7 +17,7 @@ export function AIBodyImport({close,notify}:{close:()=>void;notify:Notify}) {
     notify(`身體數據：新增 ${added} 筆、更新 ${updated} 筆、略過 ${skipped} 筆`)
     close()
   })
-  return <AIImportLayout title="匯入 AI 身體數據" phase={rows.length ? submit.busy ? 2 : 1 : 0}
+  return <AIImportLayout topic="body" title="匯入 AI 身體數據" phase={rows.length ? submit.busy ? 2 : 1 : 0}
     close={() => {if (!submit.busy) close()}}>
     {rows.length === 0 ? <AIImportInput raw={raw} setRaw={setRaw} parse={previewBodyImport} accept={setRows} prompt={aiBodyPrompt}
       instruction="將指令與體脂計截圖、測量報告或文字傳給相容 AI。"/> : <form className="stack" onSubmit={submit.submit}>

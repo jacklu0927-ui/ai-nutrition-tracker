@@ -1,3 +1,5 @@
+import { GuideButton } from './guide'
+import { useReloadDraft } from './reload-guard'
 import { AIBodyImport } from './ai-body-import'
 import { useMemo,useState, type CSSProperties } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -8,12 +10,12 @@ import {
 } from './domain'
 import { db, importHealth, selectDaily } from './db'
 import { DateSwitch, Empty, Field, JsonInput, LocalDateField, Modal, Notice, NumberField, Warning, useConfirmation, useSubmit, type Notify } from './ui'
-import { HealthSparkline } from './health-sparkline'
 import { bodyMeasurementIndex,effectiveBody } from './body-changes'
-import { BMIReading,BMIScale,BodyChange,BodyMeasurementSources } from './body-change-view'
+import { BMIReading,BodyChange,BodyMeasurementSources } from './body-change-view'
 
 const round = (n:number) => Math.round(n * 100) / 100
 type BodyKey = typeof bodyKeys[number]
+const comparisonPrimary = ['calories','protein','carbs','fat'] as const
 const mainBodyMetrics = ['body_fat_percent','bmi','muscle_mass_kg','bmr_kcal'] as const
 const extraBodyMetrics = bodyKeys.filter(key => key !== 'weight_kg' && !mainBodyMetrics.some(metric => metric === key))
 const composition = ['weight_kg','height_cm','body_fat_percent','bmi','fat_mass_kg','water_percent'] as const
@@ -33,11 +35,12 @@ function rowSummary(row:Body) {
 }
 
 function BodyEditor({initial, date, close, notify}: {initial?:Body, date:string, close:()=>void, notify:Notify}) {
-  const [row,setRow] = useState<Body>(() => initial ?? bodySchema.parse({id:id(), date, time:null, source:'手動輸入', recordedAt:now(), notes:'', calculatedBMI:false, calculatedRatio:false}))
-  const patch = (update:Partial<Body>) => setRow(previous => ({...previous,...update}))
+  const [baseline] = useState<Body>(() => initial ?? bodySchema.parse({id:id(), date, time:null, source:'手動輸入', recordedAt:now(), notes:'', calculatedBMI:false, calculatedRatio:false}))
+  const [row,setRow] = useState(baseline)
+  const change = (update:Partial<Body>) => setRow(previous => ({...previous,...update}))
   const {confirm,confirmation} = useConfirmation()
-  const [changed,setChanged] = useState(false)
-  const change = (update:Partial<Body>) => {setChanged(true);patch(update)}
+  const changed = JSON.stringify(row) !== JSON.stringify(baseline)
+  useReloadDraft(changed)
   const submit = useSubmit(async () => {
     if (row.calculatedBMI && !(row.height_cm && row.weight_kg)) throw Error('計算 BMI 需要身高與體重')
     if (row.calculatedRatio && !(row.waist_cm && row.hip_cm)) throw Error('計算腰臀比需要腰圍與臀圍')
@@ -123,6 +126,7 @@ function HealthImportDetails({parsed,possible,json}: {parsed:HealthPreview; poss
 function HealthJSON({close,onResult}: {close:()=>void,onResult:(value:HealthImportResult)=>void}) {
   const [raw,setRaw] = useState('')
   const [parsed,setParsed] = useState<HealthPreview>()
+  useReloadDraft(raw.length > 0 || parsed != null)
   const preview = parsed?.batch
   const possible = useLiveQuery(async () => {
     if (!parsed) return false
@@ -148,7 +152,7 @@ function HealthJSON({close,onResult}: {close:()=>void,onResult:(value:HealthImpo
     close()
   })
   const phase = !preview ? 0 : submit.busy ? 2 : 1
-  return <><Modal title="匯入 Apple 健康資料" page close={() => {if (!submit.busy) close()}}>
+  return <><Modal title="匯入 Apple 健康資料" page action={<GuideButton topic="apple" chapter={1}/>} close={() => {if (!submit.busy) close()}}>
     <div className="stack">
       <ol className="import-steps" aria-label="匯入進度">{['匯入資料','確認內容','完成儲存'].map((label,index) =>
         <li key={label} aria-current={phase === index ? 'step' : undefined}>{label}</li>)}</ol>
@@ -191,21 +195,14 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
     imports: await db.healthImportHistory.orderBy('at').reverse().limit(10).toArray(),
   }),[date])
   const n = selectDaily(data?.nutrition ?? [],appleKeys,date,source)
-  const local = total(foods.filter(f => f.date === date))
+  const dailyFoods = foods.filter(f => f.date === date)
+  const local = total(dailyFoods)
   const sources = [...new Set((data?.nutrition ?? []).map(row => row.source))]
   const last = data?.imports[0]
   const close = () => setModal(undefined)
   const addBody = () => setModal({kind:'body'})
   const effective = effectiveBody(comparisons,settings,today())
   const weight = effective.reading('weight_kg')
-  const points = (key:BodyKey) => {
-    const byDate = new Map<string,{date:string,value:number}>()
-    for (const row of bodies) {
-      const reading = comparisons.forRow(row,key)
-      if (reading && !byDate.has(row.date)) byDate.set(row.date,{date:row.date,value:reading.value})
-    }
-    return [...byDate.values()].reverse()
-  }
   const historyRows = history === 'all' || history == null ? bodies : bodies.filter(row => row[history] != null)
   const monthly = new Map<string,Body[]>()
   for (const row of historyRows) {
@@ -216,107 +213,133 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
   }
   const historyLabel = history === 'all' || history == null ? '身體測量歷史' : bodyName(history)
   const historyMetric = history === 'all' || history == null ? 'weight_kg' : history
-  const historyPoints = points(historyMetric)
   const historyReading = comparisons.latest(historyMetric)
   const bmiSummary = history === 'bmi' ? effective.reading('bmi') : undefined
   const historyLatest = bmiSummary ? bmiSummary.row : historyReading?.row
   const validHistoryCount = historyRows.filter(row => bodyKeys.some(key => row[key] != null)).length
+  const visibleMetrics = ['weight_kg',...mainBodyMetrics,...(extraOpen ? extraBodyMetrics : [])] as const
+  const readings = visibleMetrics.map(key => ({label:bodyName(key),...effective.reading(key)}))
+  const editableExtras = new Map<string,{row:Body,labels:string[]}>()
+  for (const key of extraBodyMetrics) {
+    const row = effective.reading(key).row
+    if (!row) continue
+    const record = editableExtras.get(row.id) ?? {row,labels:[]}
+    record.labels.push(bodyName(key))
+    editableExtras.set(row.id,record)
+  }
+  const compare = (key:typeof appleKeys[number]) => {
+    const row = n[key], apple = row?.[key] ?? null, app = local[key]
+    const appPartial = app != null && dailyFoods.some(food => food[key] == null)
+    const appleQuality = row?.completeness === 'complete' ? '完整' : row?.completeness === 'partial' ? '部分' : '完整性未知'
+    const max = Math.max(app ?? 0,apple ?? 0) || 1
+    const amount = (value:number|null) => fmtAmount(value,key,displayUnit(key))
+    const difference = app != null && apple != null && !appPartial && row?.completeness === 'complete' && row.method !== 'estimate' ? apple - app : null
+    return <section className="health-compare-metric" key={key}>
+      <div className="between wrap"><h3>{key === 'sugar' ? '總糖' : names[key]}</h3><small>差值 {amount(difference)}</small></div>
+      <div className="health-compare-source"><span>App 飲食{appPartial && ' · 已知小計'}</span><strong>{amount(app)}</strong>
+        {app != null && <progress className="nutrient-progress" aria-label={names[key] + ' App 飲食'} value={app} max={max}/>}</div>
+      <div className="health-compare-source" data-source="apple"><span>Apple 健康</span><strong>{amount(apple)}</strong>
+        {apple != null && <progress className="nutrient-progress" aria-label={names[key] + ' Apple 健康'} value={apple} max={max}/>}
+        {apple != null && row && <small>{row.source} · {appleQuality}{row.method === 'estimate' && ' · 近似資料'}</small>}</div>
+    </section>
+  }
   const selected = bodies.find(row => row.id === selectedId)
   const changeDate = (day:string) => {setDate(day);setSource('')}
   return <div className="analysis-page stack">
-    <header className="analysis-heading"><div className="between wrap"><h1>健康數據</h1><button className="button" onClick={() => setModal({kind:'update'})}>更新 Apple 健康</button></div>
-      <p>{last ? <>最近成功匯入 <time dateTime={last.at} title={displayDateTime(last.at)}>{shortImportTime.format(new Date(last.at))}</time></> : '尚未匯入 Apple 健康資料'}</p>
-    </header>
-    {importResult && <section className="notice stack health-import-result">
+    <header className="analysis-heading"><h1>健康數據</h1></header>
+    {tab === 'Apple 健康' && importResult && <section className="notice stack health-import-result">
       <div className="between wrap"><div role="status"><strong>{importResult.title}</strong><p>{importResult.summary}</p></div>
         <button className="button plain" onClick={() => setImportResult(undefined)}>關閉通知</button></div>
       {importResult.parsed.skipped.length > 0 && <small>有資料未通過驗證，原因見詳細資訊。</small>}
       <HealthImportDetails parsed={importResult.parsed}/>
     </section>}
     <div className="stack">
-      <div className="segments health-tabs">{['Apple 健康','身體數據'].map(m => <button key={m} aria-pressed={tab === m} onClick={() => setTab(m)}>{m}</button>)}</div>
+      <div className="segments health-tabs">{['身體數據','Apple 健康'].map(m => <button key={m} aria-pressed={tab === m} onClick={() => setTab(m)}>{m}</button>)}</div>
       {tab === 'Apple 健康' && <>
-        {last && <section className="panel stack"><h2>匯入來源</h2>
-          <p>{last.range.start} 至 {last.range.end}</p>
-          <details><summary>匯入詳細資訊</summary>
+        <section className="panel stack"><div className="between wrap"><h2>Apple 健康同步</h2><button className="button" onClick={() => setModal({kind:'update'})}>更新 Apple 健康</button></div>
+          {last ? <div className="health-sync-info"><p>最近成功匯入 <time dateTime={last.at} title={displayDateTime(last.at)}>{shortImportTime.format(new Date(last.at))}</time></p><p>匯入範圍 {last.range.start} 至 {last.range.end}</p></div> : <p>尚未匯入 Apple 健康資料</p>}
+          {last && <details><summary>匯入詳細資訊</summary>
             {data?.imports.map(batch => <div className="inner-panel stack" key={batch.id}><strong>{batch.range.start} 至 {batch.range.end}</strong><small>匯出時間 {batch.exportedAt} · {batch.timezone ?? 'Asia/Taipei'}</small><small>{batch.sources.join('、') || '未提供來源'} · {fmt(batch.count,'count')} 筆 · {new Date(batch.at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})}</small>
               {batch.approximate && <small className="muted">含近似資料</small>}
               </div>)}
-          </details>
-        </section>}
+          </details>}
+        </section>
         <section className="panel stack"><div className="between wrap"><h2>每日營養比較</h2><DateSwitch date={date} change={changeDate}/></div>
           <Field label="健康資料來源"><select value={source} onChange={e => setSource(e.target.value)}><option value="">自動選擇資料來源</option>{sources.map(s => <option key={s}>{s}</option>)}</select></Field>
-          <div className="table-wrap health-nutrition-comparison"><table><thead><tr><th>項目</th><th>App 飲食</th><th>Apple 健康</th><th>差值<small>Apple 健康 − App</small></th></tr></thead><tbody>{appleKeys.map(k => {
-            const row = n[k], apple = row?.[k] ?? null, app = local[k]
-            const amount = (v:number|null) => fmtAmount(v,k,displayUnit(k))
-            return <tr key={k}><th>{names[k]}</th><td>{amount(app)}</td><td>{amount(apple)}{row && <small>{row.source} · {row.completeness === 'complete' ? '完整' : row.completeness === 'partial' ? '部分' : '完整性未知'}</small>}</td><td>{app != null && apple != null ? amount(apple-app) : '—'}</td></tr>
-          })}</tbody></table></div>
+          <div className="health-compare-grid">{comparisonPrimary.map(compare)}</div>
+          <details className="analysis-note health-compare-more"><summary>更多營養資訊</summary><div className="health-compare-grid">
+            {appleKeys.filter(key => !comparisonPrimary.some(primary => primary === key)).map(compare)}
+          </div></details>
         </section>
       </>}
       {tab === '身體數據' && <>
-        <section className="stack health-body-composition">
           <div className="stack health-import-actions">
             <button className="button primary quick-link" aria-label="匯入 AI 身體數據" onClick={() => setModal({kind:'ai-body'})}><span><strong>匯入 AI 身體數據</strong><small>分析體脂計截圖或測量資料</small></span><ChevronRight size={16}/></button>
             <button className="button" onClick={addBody}><Plus size={17}/>手動新增身體數據</button>
           </div>
-          <h2>身體組成</h2>
+        <section className="panel stack health-body-composition" aria-labelledby="health-composition-heading">
+          <h2 id="health-composition-heading">身體組成</h2>
           <button className="health-weight" onClick={() => setHistory('weight_kg')}>
-            <span><small>最近有效體重</small><strong>{fmt(weight.value,'weight_kg')} {weight.value != null && <em>公斤</em>}</strong>
-              {weight.source && <small>{weight.source}</small>}<BodyChange metric="weight_kg" delta={weight.delta}/></span>
-            <HealthSparkline points={points('weight_kg').slice(-12)}/><ChevronRight size={20}/>
+            <span><small>體重</small><strong>{fmt(weight.value,'weight_kg')} {weight.value != null && <em>公斤</em>}</strong>
+              <BodyChange metric="weight_kg" delta={weight.delta}/></span>
+            <ChevronRight size={20}/>
           </button>
           <div className="health-metric-grid">
             {mainBodyMetrics.map((key,index) => {
               const reading = effective.reading(key)
-              const row = reading?.row
               return <button key={key} className="body-metric" style={{'--metric-tone':bodyTones[index]} as CSSProperties} onClick={() => setHistory(key)}>
                 <small>{bodyName(key)}</small>
                 <strong>{key === 'bmi' ? <BMIReading value={reading.value} age={settings.age}/> : <>{fmt(reading.value,key)} {reading.value != null && <em>{bodyUnit(key)}</em>}</>}</strong>
-                {reading.source && <small>{reading.source}</small>}<BodyChange metric={key} delta={reading.delta}/>
+                <BodyChange metric={key} delta={reading.delta}/>
               </button>
             })}
           </div>
-          <BodyMeasurementSources items={(['weight_kg',...mainBodyMetrics,...(extraOpen ? extraBodyMetrics : [])] as const).map(key => ({
-            label:bodyName(key),row:effective.reading(key).row,
-          }))}/>
-          <details className="panel analysis-note" open={extraOpen} onToggle={event => setExtraOpen(event.currentTarget.open)}><summary>其他身體指標</summary><div className="health-extra-metrics">
-            {extraBodyMetrics.map(key => {
+          <details className="analysis-note health-more-body" open={extraOpen} onToggle={event => setExtraOpen(event.currentTarget.open)}>
+            <summary><span>更多身體數據</span><small>查看其他身體指標</small></summary>
+            <div className="health-extra-metrics">{extraBodyMetrics.map(key => {
               const reading = effective.reading(key)
-              return <button key={key} className="quick-link" onClick={() => setHistory(key)}><span>{bodyName(key)}</span><span><small>{fmtAmount(reading.value,key,bodyUnit(key))}{reading.source && ' · ' + reading.source}</small><BodyChange metric={key} delta={reading.delta}/></span><ChevronRight size={16}/></button>
-            })}
-          </div></details>
+              return <button key={key} className="quick-link" onClick={() => setHistory(key)}><span>{bodyName(key)}</span><span><small>{fmtAmount(reading.value,key,bodyUnit(key))}</small><BodyChange metric={key} delta={reading.delta}/></span><ChevronRight size={16}/></button>
+            })}</div>
+          </details>
+          <BodyMeasurementSources items={readings}/>
+          {readings.filter(reading => reading.source && !reading.row).map(reading =>
+            <small className="muted" key={reading.label}>{reading.label} · {reading.source === 'Mifflin–St Jeor 公式' ? '公式估算' : reading.source}</small>)}
         </section>
         <section className="panel health-record-links"><h2>測量與資料管理</h2>
           <button className="quick-link" onClick={() => setHistory('all')}>身體測量歷史 <ChevronRight size={16}/></button>
-          {bodies[0] && <button className="quick-link" onClick={() => setModal({kind:'body',row:bodies[0]})}>編輯身體數據 <small>{bodies[0].date}</small><ChevronRight size={16}/></button>}
-          <button className="quick-link" onClick={() => setTab('Apple 健康')}>匯入來源與營養比較 <ChevronRight size={16}/></button>
+          {editableExtras.size > 0 && <details className="health-extra-edit"><summary>編輯原始測量紀錄</summary>
+              {[...editableExtras.values()].map(({row,labels}) => <button className="quick-link" key={row.id} onClick={() => setModal({kind:'body',row})}><span>{measurementDate(row)} · {row.source}<small>{labels.join('、')}</small></span><ChevronRight size={16}/></button>)}
+          </details>}
         </section>
       </>}
     </div>
     {history && <Modal title={historyLabel} page close={() => setHistory(undefined)}><div className="stack health-history">
       <header className="food-page-heading"><h1>{historyLabel}</h1></header>
       <section className="panel metric-highlights history-summary-strip">
-        <div className="between wrap"><small>最近有效{bodyName(historyMetric)} · {fmt(validHistoryCount,'count')} 筆有效測量</small><button className="button primary" onClick={addBody}>新增身體數據</button></div>
-        {bmiSummary ? <><strong><BMIReading value={bmiSummary.value} age={settings.age}/></strong>{bmiSummary.source && <small>{bmiSummary.source}</small>}<BodyChange metric="bmi" delta={bmiSummary.delta}/><BMIScale value={bmiSummary.value} age={settings.age}/></>
-          : <strong>{fmt(historyReading?.value,historyMetric)} {historyReading && <em>{bodyUnit(historyMetric)}</em>}</strong>}
+        <div className="between wrap"><small>最近有效{bodyName(historyMetric)} · {fmt(validHistoryCount,'count')} 筆有效測量</small>{history === 'all' && <button className="button primary" onClick={addBody}>新增身體數據</button>}</div>
+        {bmiSummary ? <><strong><BMIReading value={bmiSummary.value} age={settings.age}/></strong>{bmiSummary.source && <small>{bmiSummary.source}</small>}<BodyChange metric="bmi" delta={bmiSummary.delta}/></>
+          : <><strong>{fmtAmount(historyReading?.value,historyMetric,bodyUnit(historyMetric))}</strong>{history !== 'all' && <BodyChange metric={historyMetric} delta={historyReading?.delta}/>}</>}
+        {history === 'bmr_kcal' && effective.reading('bmr_kcal').source && <small>目前採用：{effective.reading('bmr_kcal').source}</small>}
         {historyLatest && <small>{measurementDate(historyLatest)} · {historyLatest.source}</small>}
-        {history !== 'all' && <HealthSparkline points={historyPoints.slice(-30)}/>}
       </section>
       {!historyRows.length && <Empty icon={<Scale size={22}/>} title="尚無身體測量"/>}
       {[...monthly].map(([month,items]) => <section className="panel history-month" key={month}><h2>{month.slice(0,4)} 年 {Number(month.slice(5))} 月</h2>
         {items.map(row => {
-          const metrics = rowSummary(row)
+          const metrics = history === 'all' ? rowSummary(row) : []
           const primary = history === 'all' ? metrics[0] : history
-          return <button className="health-timeline-row" key={row.id} onClick={() => setSelectedId(row.id)}>
+          const timeline = <>
             <span className="timeline-date"><strong>{row.date.slice(5).replace('-','/')}</strong>{row.time && <small>{row.time}</small>}</span>
             <span className="timeline-readings">
-              <strong>{primary != null ? bodyName(primary) + ' ' + fmtAmount(row[primary],primary,bodyUnit(primary)) : '身體測量'}</strong>
+              <strong>{primary != null ? bodyName(primary) + ' ' + fmtAmount(comparisons.forRow(row,primary)?.value,primary,bodyUnit(primary)) : '身體測量'}</strong>
               {primary && <BodyChange metric={primary} delta={comparisons.forRow(row,primary)?.delta}/>}
               {metrics.some(key => key !== primary) && <small className="history-related-readings">{metrics.filter(key => key !== primary).map(key =>
                 <span key={key}>{bodyName(key)} {fmtAmount(row[key],key,bodyUnit(key))} <BodyChange metric={key} delta={comparisons.forRow(row,key)?.delta}/></span>)}</small>}
               <small>{row.source}{isBackfilledMeasurement(row) && ' · 補登'}</small>
-            </span><ChevronRight size={17}/>
-          </button>
+            </span>
+          </>
+          return history === 'all'
+            ? <button className="health-timeline-row" key={row.id} onClick={() => setSelectedId(row.id)}>{timeline}<ChevronRight size={17}/></button>
+            : <div className="health-timeline-row health-metric-history-row" key={row.id}>{timeline}</div>
         })}
       </section>)}
     </div></Modal>}
@@ -331,6 +354,7 @@ export function Health({settings,notify,foods}: {settings:Settings,notify:Notify
       </div>
     </Modal>}
     {modal?.kind === 'update' && <Modal title="更新 Apple 健康" sheet close={close}><div className="stack">
+      <GuideButton topic="apple" chapter={1}/>
       <p className="muted">{last ? '最近成功匯入 ' + displayDateTime(last.at) : '尚未成功匯入 Apple 健康資料'}</p>
       <a className="quick-link" href={shortcut(settings.readShortcut)}><span><strong>查詢健康資料</strong><small>執行「{settings.readShortcut}」捷徑</small></span><ExternalLink size={17}/></a>
       <button className="quick-link" onClick={() => {setImportResult(undefined);setModal({kind:'import'})}} aria-label="匯入健康 JSON"><span><strong>匯入健康資料</strong><small>貼上或選擇捷徑輸出的 JSON</small></span><ArrowDownToLine size={17}/></button>

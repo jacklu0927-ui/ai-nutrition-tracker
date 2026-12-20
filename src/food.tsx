@@ -1,17 +1,20 @@
+import { GuideButton } from './guide'
+import { useReloadDraft } from './reload-guard'
 import { useEffect, useId, useState, type CSSProperties, type FormEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ArrowRight, Bookmark, Utensils } from 'lucide-react'
+import { ArrowRight, Bookmark, ChevronDown, MoreHorizontal, Star, Utensils } from 'lucide-react'
 import {
   applePayload, unitLabel, possibleFoodImportDuplicate, empty, errorText, fmt, foodSchema, id, keys, names, newFood, now, nutrientColor,
-  nutrition, previewFoodImport, type FoodImportDraft, scale, shortcut, sources, states, templateSchema, today, validDate, displayUnit, total, fmtAmount,
-  type Food, type Settings, type Template,
+  nutrition, previewFoodImport, type FoodImportDraft, shortcut, sources, states, templateSchema, today, validDate, displayUnit, total, fmtAmount,
+  type Food, type Nutrient, type Settings, type Template,
 } from './domain'
 import { db, deleteWithPhoto, photoBlob, recordExport, saveFoodBatch, saveWithPhoto } from './db'
 import { foodPrompt } from './food-prompt'
 import { AIImportInput,AIImportLayout } from './ai-import'
 import { clipboardWrite } from './files'
-import { Empty, Field, Modal, Notice, NumberField, NutrientFields, PhotoField, Warning, useConfirmation, useSubmit, type Notify } from './ui'
+import { Empty, Field, Modal, Notice, NumberField, NutrientFields, PhotoField, Toggle, Warning, useConfirmation, useSubmit, type Notify } from './ui'
 import { FoodNutrition } from './nutrition-view'
+import { foodBasisKey, matchingFood, recentFoods, recalculatePortion, reuseFood, setFoodFavorite, templateDraft } from './food-library-data'
 
 const available = (settings: Settings, meal: string) => [...new Set([meal, ...settings.meals.filter(m => !m.hidden).map(m => m.name)])].filter(Boolean)
 const primaryNutrition = ['calories','protein','carbs','fat'] as const
@@ -47,36 +50,82 @@ export function FoodPreviewMetrics({food}:{food:Pick<Food,(typeof primaryNutriti
     <div key={key} style={{'--nutrient':nutrientColor(key)} as CSSProperties}><dt>{names[key]}</dt><dd><strong>{fmt(food[key],key)}</strong>{food[key] != null && <> <small>{displayUnit(key)}</small></>}</dd></div>
   )}</dl>
 }
-export function FoodEditor({initial, settings, close, notify, persisted = false, ingest}: Common & {initial:Food, persisted?:boolean, ingest:()=>void}) {
+function FavoriteStar({food,match,notify}: {food:Parameters<typeof setFoodFavorite>[0],match?:Template,notify:Notify}) {
+  const [feedback,setFeedback] = useState('')
+  const favorite = match?.favorite ?? false
+  useEffect(() => {
+    if (!feedback) return
+    const timer = window.setTimeout(() => setFeedback(''),1600)
+    return () => window.clearTimeout(timer)
+  },[feedback])
+  const save = useSubmit(async () => {
+    setFeedback('')
+    await setFoodFavorite(match ?? food,match?.id,!favorite)
+    setFeedback(favorite ? '已取消收藏' : '已加入收藏')
+    notify(favorite ? '已取消收藏' : '已加入收藏')
+  })
+  return <><button type="button" className="icon-button food-star" aria-label="收藏食物" aria-pressed={favorite}
+    disabled={save.busy} onClick={() => void save.submit()}><Star size={20} fill={favorite ? 'currentColor' : 'none'} aria-hidden="true"/></button>
+    {feedback && <span className="food-star-feedback" role="status">{feedback}</span>}
+    {save.error && <span className="food-star-error" role="alert">{save.error}</span>}
+  </>
+}
+function OtherNutrition({food,change}: {food:Pick<Food,Nutrient>,change:(patch:Partial<Pick<Food,Nutrient>>)=>void}) {
+  const count = otherNutrition.filter(key => food[key] != null).length
+  return <details className="panel food-disclosure"><summary><span>其他營養</span><small>{count ? '已填 ' + count + ' 項' : '選填'}</small></summary>
+    <NutrientFields value={food} change={change} fields={otherNutrition}/>
+  </details>
+}
+export function FoodEditor({initial, settings, close, notify, persisted = false, ingest, libraryBasis}: Common & {initial:Food, persisted?:boolean, ingest:()=>void, libraryBasis?:Template|Food}) {
   const [food, setFood] = useState(initial)
   const [photo, setPhoto] = useState<Blob>()
   const [processing,setProcessing] = useState(false)
   const {confirm,confirmation} = useConfirmation()
   const change = (patch:Partial<Food>) => setFood(previous => ({...previous, ...patch}))
+  const [manualFields,setManualFields] = useState<Nutrient[]>([])
+  const [portionMessage,setPortionMessage] = useState('')
+  const templates = useLiveQuery(() => db.foodTemplates.toArray(),[],[])
+  const adjusted = libraryBasis && recalculatePortion(libraryBasis,food.quantity,food.unit)
+  const unchanged = libraryBasis && food.food === libraryBasis.food && food.source === libraryBasis.source && food.estimated === libraryBasis.estimated
+    && (adjusted ? keys.every(key => adjusted[key] === food[key]) : foodBasisKey(food) === foodBasisKey(libraryBasis))
+  const favoriteBasis = unchanged ? libraryBasis : food
+  const match = ('basis' in favoriteBasis ? templates.find(row => row.id === favoriteBasis.id && foodBasisKey(row) === foodBasisKey(favoriteBasis)) : undefined)
+    ?? matchingFood(templates,favoriteBasis)
+  const editNutrition = (patch:Partial<Food>) => {
+    if (libraryBasis) setManualFields(fields => [...new Set([...fields,...keys.filter(key => Object.hasOwn(patch,key))])])
+    change(patch)
+  }
+  const editBasics = (patch:Partial<Food>) => {
+    if (!libraryBasis || (!Object.hasOwn(patch,'quantity') && !Object.hasOwn(patch,'unit'))) {change(patch);return}
+    const next = {...food,...patch}
+    const scaled = recalculatePortion(libraryBasis,next.quantity,next.unit)
+    setPortionMessage(!scaled ? '無法依原始份量及單位換算，請核對營養數值。' : manualFields.length ? '已保留手動修改的營養數值。' : '')
+    if (scaled) for (const key of manualFields) scaled[key] = food[key]
+    change({...patch,...scaled})
+  }
   const submit = useSubmit(async () => {
     const reopened = await saveWithPhoto('foodEntries', foodSchema.parse({...food, updatedAt:now()}), photo)
     notify((persisted ? '飲食紀錄已更新' : '飲食紀錄已儲存') + (reopened ? '，請重新確認受影響日期的飲食紀錄。' : ''))
     close()
   })
+  const dirty = !!photo || JSON.stringify(food) !== JSON.stringify(initial)
+  useReloadDraft(dirty)
   const leave = async (next:()=>void) => {
     if (submit.busy) return
-    if (!photo && JSON.stringify(food) === JSON.stringify(initial)) {next();return}
+    if (!dirty) {next();return}
     if (await confirm({title:'放棄變更',message:'這次輸入的內容尚未儲存，確定要離開？',accept:'放棄變更',danger:true})) next()
   }
-  const otherCount = otherNutrition.filter(key => food[key] != null).length
-  return <><Modal title={persisted ? '編輯飲食' : '新增飲食'} page editor submitId="food-editor" saving={submit.busy || processing} close={() => void leave(close)}>
+  return <><Modal title={persisted ? '編輯飲食' : '新增飲食'} page editor submitId="food-editor" saving={submit.busy || processing} action={libraryBasis && <span className="editor-star"><FavoriteStar food={favoriteBasis} match={match} notify={notify}/></span>} close={() => void leave(close)}>
     <form className="stack food-editor" id="food-editor" onSubmit={submit.submit} onInvalidCapture={revealInvalidFoodField}>
       {!persisted && !food.mealGroup && <button className="button food-editor-import" type="button" onClick={() => void leave(ingest)}>匯入 AI 飲食紀錄 <ArrowRight size={16}/></button>}
-      <section className="panel stack"><h2>基本資訊</h2>{food.mealGroup && <small>日期和餐別可在餐點詳細頁調整。</small>}<FoodBasics {...{food,settings,change}} grouped={!!food.mealGroup}/></section>
+      <section className="panel stack"><h2>基本資訊</h2>{food.mealGroup && <small>日期和餐別可在餐點詳細頁調整。</small>}<FoodBasics {...{food,settings}} change={editBasics} grouped={!!food.mealGroup}/>{portionMessage && <Notice>{portionMessage}</Notice>}</section>
       <section className="panel stack"><h2>主要營養</h2>
-        <NutrientFields value={food} change={change} fields={primaryNutrition}/></section>
-      <details className="panel food-disclosure"><summary><span>其他營養</span><small>{otherCount ? '已填 ' + otherCount + ' 項' : '選填'}</small></summary>
-        <NutrientFields value={food} change={change} fields={otherNutrition}/>
-      </details>
+        <NutrientFields value={food} change={editNutrition} fields={primaryNutrition}/></section>
+      <OtherNutrition food={food} change={editNutrition}/>
       <details className="panel food-disclosure"><summary>更多資訊</summary><div className="stack">
         <FoodSource value={food.source} change={source => change({source})}/>
         <h3>照片附件（選填）</h3><PhotoField photoId={food.photoId} blob={photo} processing={setProcessing} change={(blob, clear) => {setPhoto(blob); if (clear) change({photoId:null})}}/>
-        <label className="check"><input type="checkbox" checked={food.estimated} onChange={e => change({estimated:e.target.checked})}/>營養數值為估算</label>
+        <Toggle label="營養數值為估算" checked={food.estimated} change={estimated => change({estimated})}/>
         <Field label="飲食建議"><textarea rows={2} value={food.advice} onChange={e => change({advice:e.target.value})}/></Field>
         <Field label="備註"><textarea rows={2} value={food.notes} onChange={e => change({notes:e.target.value})}/></Field>
       </div></details>
@@ -110,9 +159,10 @@ export function FoodImport({settings, close, notify}:Common) {
     notify('已匯入 ' + rows.length + ' 筆飲食' + (reopened ? '，請重新確認受影響日期的飲食紀錄。' : ''))
     close()
   })
+  useReloadDraft(raw.length > 0 || rows.length > 0)
   const duplicateCount = suspect.filter(Boolean).length
   const phase = rows.length === 0 ? 0 : submit.busy ? 2 : 1
-  return <AIImportLayout title="匯入 AI 飲食紀錄" phase={phase} close={close}>
+  return <AIImportLayout topic="food" title="匯入 AI 飲食紀錄" phase={phase} close={close}>
       {rows.length === 0 ? <AIImportInput raw={raw} setRaw={setRaw} parse={previewFoodImport} prompt={foodPrompt}
         instruction="將指令與餐點資料傳給 AI。可補充烹調方式、實際食用份量及未食用的部分，讓營養估算更準確。"
         accept={next => {setRows(next);setAllow(false);setMerge(!!next[0].mealGroup);setMealName(next[0].mealGroup?.name ?? '')}}/> : <form className="stack" onSubmit={submit.submit} onInvalidCapture={revealInvalidFoodField}>
@@ -253,8 +303,11 @@ export function FoodDetails({food, settings, close, edit, copy, favorite, notify
     const history = await db.healthExportHistory.where('foodId').equals(food.id).toArray()
     return history.filter(item => item.state === states[3]).map(item=>item.at).sort().at(-1)
   },[current.exportConfirmedAt,food.id])
-  const appleWrite = <section className="panel stack apple-write" data-pending={current.exportState === states[2]}>
-        <div className="between wrap"><h2>Apple 健康</h2><span className="pill">{current.exportState === states[3] ? '已確認寫入 Apple 健康' : current.exportState === states[0] ? '尚未寫入' : current.exportState}</span></div>
+  const appleWrite = <details className="apple-write" data-pending={current.exportState === states[2]}>
+        <summary className="quick-link"><strong>Apple 健康</strong><span className="pill">{current.exportState === states[3] ? '已確認寫入 Apple 健康' : current.exportState === states[0] ? '尚未寫入' : current.exportState}</span><ChevronDown size={16} aria-hidden="true"/></summary>
+        <div className="stack apple-write-body">
+        <GuideButton topic="apple" chapter={2}/>
+        <small className="muted">樣本日期 {current.date}{current.time && ' · ' + current.time}</small>
         {timestamp && <p className="muted">上次確認：{new Date(timestamp).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})}</p>}
         {previous && <Notice>這筆曾確認寫入。再次寫入可能造成重複紀錄；編輯或刪除本機紀錄後，請到 Apple 健康手動處理對應樣本。</Notice>}
         {!current.time && <><Field label="Apple 健康樣本時間"><input type="time" value={time} onChange={e => {setTime(e.target.value);setConfirmed(false);setManual('');setCopyFailed(false)}}/></Field>
@@ -281,7 +334,8 @@ export function FoodDetails({food, settings, close, edit, copy, favorite, notify
         </details>
         <Warning message={write.error || manualLaunch.error}/>
         <Warning message={problem}/>
-      </section>
+        </div>
+      </details>
   return <><Modal title={current.food} page close={close} action={<button className="button" onClick={edit}>編輯</button>}>
     <article className="stack food-details">
       <header className="food-page-heading">
@@ -291,19 +345,18 @@ export function FoodDetails({food, settings, close, edit, copy, favorite, notify
       </header>
       {photo && <figure className="food-detail-photo"><LocalPhoto blob={photoBlob(photo)}/></figure>}
 
-      {current.exportState === states[2] && appleWrite}
       <FoodNutrition food={current}/>
-      {current.exportState !== states[2] && appleWrite}
       {current.advice && <section className="panel food-advice"><h2>飲食建議</h2><p>{current.advice}</p></section>}
       {current.notes && <section className="panel food-notes"><h2>備註</h2><p>{current.notes}</p></section>}
       <section className="panel food-detail-actions">
         <h2>紀錄操作</h2>
+        {appleWrite}
         <button className="quick-link" onClick={copy}>複製飲食 <ArrowRight size={16}/></button>
         <button className="quick-link" onClick={async () => {
           setRecordProblem('')
           if (!matchingTemplate) {favorite();return}
           try {
-            await db.foodTemplates.update(matchingTemplate.id,{favorite:!matchingTemplate.favorite})
+            await setFoodFavorite(matchingTemplate,matchingTemplate.id,!matchingTemplate.favorite)
             notify(matchingTemplate.favorite ? '已取消收藏' : '已加入收藏')
           } catch (error) {setRecordProblem(errorText(error))}
         }}>{matchingTemplate?.favorite ? '取消收藏' : '加入收藏'} <ArrowRight size={16}/></button>
@@ -335,94 +388,141 @@ export function duplicateFood(food:Food, date = today()): Food {
     exportState:states[0], exportedBefore:false, exportConfirmedAt:undefined, externalId:null}
 }
 
-export function FoodLibrary({date, close, choose, notify, initial}: {
-  date:string, close:()=>void, choose:(food:Food)=>void, notify:Notify, initial?:Food,
-}) {
-  const all = useLiveQuery(() => db.foodTemplates.toArray(), [], [])
-  const recent = useLiveQuery(() => db.foodEntries.orderBy('updatedAt').reverse().limit(50).toArray(), [], [])
-  const [quantity, setQuantity] = useState<number|null>(null)
-  const [active, setActive] = useState<Template>()
-  const [filter, setFilter] = useState('')
-  const [tab, setTab] = useState<'常用'|'收藏'|'最近食用'>('常用')
-  const [draft, setDraft] = useState<Template | null>(initial ? {
-    ...nutrition.parse(initial), id:id(), food:initial.food, quantity:initial.quantity ?? 1, unit:initial.unit || '份',
-    favorite:true, source:initial.source, basis:'portion', estimated:initial.estimated,
-  } : null)
+function TemplateEditor({initial,existing,close,notify}: {initial:Template,existing:boolean,close:()=>void,notify:Notify}) {
+  const [draft,setDraft] = useState(initial)
   const {confirm,confirmation} = useConfirmation()
-  const [problem, setProblem] = useState('')
-  const templates = all.filter(item => (tab !== '收藏' || item.favorite) && item.food.toLowerCase().includes(filter.toLowerCase()))
-  const recentMatches = recent.filter((item,index,rows) => item.food.toLowerCase().includes(filter.toLowerCase()) && rows.findIndex(row => row.food === item.food) === index).slice(0,12)
-  const recentDates = [...new Set(recentMatches.map(item => item.date))].sort().reverse()
-  const patch = (change:Partial<Template>) => setDraft(old => old ? {...old,...change} : null)
+  const patch = (values:Partial<Template>) => setDraft(current => ({...current,...values}))
   const save = useSubmit(async () => {
-    if (!draft) return
     const quantity = draft.basis === 'portion' ? draft.quantity : 100
     const unit = draft.basis === '100g' ? 'g' : draft.basis === '100ml' ? 'ml' : draft.unit
-    await db.foodTemplates.put(templateSchema.parse({...draft,quantity,unit}))
-    notify('常用食物已儲存')
-    setDraft(null)
+    await db.transaction('rw',db.foodTemplates,async () => {
+      const current = existing ? await db.foodTemplates.get(initial.id) : undefined
+      if (existing && !current) throw Error('這筆食物已刪除，請返回清單。')
+      const favorite = current && draft.favorite === initial.favorite ? current.favorite : draft.favorite
+      await db.foodTemplates.put(templateSchema.parse({...draft,quantity,unit,favorite}))
+    })
+    notify('食物已儲存')
+    close()
   })
-  const leaveDraft = async (leave:()=>void) => {
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial)
+  useReloadDraft(dirty)
+  const leave = async () => {
     if (save.busy) return
-    if (!draft || await confirm({title:'離開常用食物表單',message:'尚未儲存的變更將會捨棄。',accept:'返回',danger:true})) leave()
+    if (!dirty || await confirm({
+      title:'放棄變更',message:'這次的食物資料尚未儲存。',accept:'放棄變更',danger:true,
+    })) close()
   }
-  return <><Modal title="常用與收藏" page close={() => void leaveDraft(close)}>
-    <div className="stack food-library">
-      <header className="food-page-heading"><h1>{draft ? (all.some(item => item.id === draft.id) ? '編輯常用食物' : '新增常用食物') : '常用與收藏'}</h1></header>
-      {draft ? <form className="panel stack" onSubmit={save.submit}>
-        <Field label="常用食物名稱"><input required value={draft.food} onChange={e => patch({food:e.target.value})}/></Field>
-        <div className="form-grid">
-          <Field label="標示基準"><select value={draft.basis} onChange={e => patch({basis:e.target.value as Template['basis']})}><option value="portion">每份／指定份量</option><option value="100g">每 100 g</option><option value="100ml">每 100 ml</option></select></Field>
+  return <><Modal title={existing ? '編輯自訂食物' : '新增自訂食物'} page editor submitId="template-editor"
+    saving={save.busy} saveLabel="儲存食物" close={() => void leave()}>
+    <form className="stack food-editor" id="template-editor" onSubmit={save.submit} onInvalidCapture={revealInvalidFoodField}>
+      <section className="panel stack"><h2>基本資訊</h2>
+        <Field label="食物名稱"><input required maxLength={160} value={draft.food} onChange={event => patch({food:event.target.value})}/></Field>
+        <div className="form-grid food-basic-fields">
+          <Field label="標示基準"><select value={draft.basis} onChange={event => patch({basis:event.target.value as Template['basis']})}><option value="portion">每份／指定份量</option><option value="100g">每 100 g</option><option value="100ml">每 100 ml</option></select></Field>
           <FoodSource value={draft.source} change={source => patch({source})}/>
-          {draft.basis === 'portion' && <><NumberField label="標示份量" value={draft.quantity} positive change={v => patch({quantity:v ?? 0})}/>
-            <Field label="標示單位"><input required value={draft.unit} onChange={e => patch({unit:e.target.value})}/></Field></>}
+          {draft.basis === 'portion' && <><NumberField label="標示份量" value={draft.quantity || null} positive change={quantity => patch({quantity:quantity ?? 0})}/>
+            <Field label="標示單位"><input required maxLength={160} value={draft.unit} onChange={event => patch({unit:event.target.value})}/></Field></>}
         </div>
-        <NutrientFields value={draft} change={patch}/>
-        <label className="check"><input type="checkbox" checked={draft.favorite} onChange={e => patch({favorite:e.target.checked})}/>加入收藏</label>
-        <label className="check"><input type="checkbox" checked={draft.estimated} onChange={e => patch({estimated:e.target.checked})}/>營養數值為估算</label>
-        <Warning message={save.error}/>
-        <div className="button-row"><button className="button primary" disabled={save.busy}>儲存常用食物</button><button type="button" className="button" onClick={() => void leaveDraft(() => setDraft(null))}>返回清單</button></div>
-      </form> : <>
-        <section className="library-controls stack">
-          <Field label="搜尋常用食物"><input type="search" value={filter} onChange={e => setFilter(e.target.value)}/></Field>
-          <div className="between wrap"><div className="segments">{(['常用','收藏','最近食用'] as const).map(mode => <button key={mode} aria-pressed={tab === mode} onClick={() => {setTab(mode);setActive(undefined)}}>{mode}</button>)}</div>
-          <button className="button" onClick={() => setDraft({...empty(), id:id(), food:'', quantity:1, unit:'份', source:'包裝營養標示', estimated:false, basis:'portion', favorite:tab === '收藏'})}>新增自訂食物</button></div>
-        </section>
-        {tab !== '最近食用' && templates.map(t => <section key={t.id} className="panel stack library-entry">
-          <div className="between wrap"><h2>{t.food}</h2>{t.favorite && <span className="pill">已收藏</span>}</div>
-          <small className="muted">每 {fmt(t.quantity)} {unitLabel(t.unit)} · {t.source}</small>
-          <FoodPreviewMetrics food={t}/>
-          <div className="library-entry-actions">
-            <button className="button primary" onClick={() => {setActive(t);setQuantity(t.quantity)}}>使用</button>
-            <details className="food-disclosure"><summary>更多操作</summary><div className="button-row">
-            <button className="button" onClick={() => {setDraft(t);setActive(undefined)}}>編輯</button>
-            <button className="button danger" onClick={async () => {try {
-              if (await confirm({title:'刪除常用食物',message:'刪除「' + t.food + '」？已儲存的飲食紀錄會保留。',accept:'確認刪除',danger:true})) {
-                await db.foodTemplates.delete(t.id)
-                if (active?.id === t.id) setActive(undefined)
-                notify('已刪除常用食物')
-              }
-            } catch (e) {setProblem(errorText(e))}}}>刪除</button>
-            </div></details>
-          </div>
-          {active?.id === t.id && <div className="stack"><NumberField label={'食用份量（' + t.unit + '）'} positive value={quantity} change={setQuantity}/>
-            <button className="button primary" onClick={() => {
-              try {choose({...newFood(date,''), ...scale(t,t.quantity,quantity ?? 0), food:t.food, unit:t.unit,
-                quantity, source:t.source, estimated:t.estimated})} catch (e) {setProblem(errorText(e))}
-            }}>換算並建立飲食</button></div>}
-        </section>)}
-        {tab === '最近食用' && recentDates.map(day => <section className="panel stack" key={day}><h2>{day}</h2>
-          <FoodList foods={recentMatches.filter(item => item.date === day)} open={r => choose(duplicateFood(r,date))} thumbnails/>
-        </section>)}
-        {(tab === '最近食用' ? !recentMatches.length : !templates.length) &&
-          <Empty icon={tab === '收藏' ? <Bookmark size={20}/> : <Utensils size={20}/>}
-            title={filter ? '沒有符合搜尋的食物' : tab === '收藏' ? '尚未加入收藏' : tab === '最近食用' ? '尚無可複製的飲食' : '尚無常用食物'}>
-            {filter ? <button className="button plain" onClick={() => setFilter('')}>清除搜尋</button> : tab === '收藏' ?
-              '可在飲食詳細頁加入收藏，也可在編輯常用食物時勾選「加入收藏」。' :
-              tab === '最近食用' ? '新增飲食後，可以在這裡點選曾吃過的食物複製。' : '新增自訂食物後，可以按記錄的份量換算並快速新增。'}
-          </Empty>}
-      </>}
-      <Warning message={problem}/>
-    </div>
+      </section>
+      <section className="panel stack"><h2>主要營養</h2><NutrientFields value={draft} change={patch} fields={primaryNutrition}/></section>
+      <OtherNutrition food={draft} change={patch}/>
+      <section className="panel stack"><h2>其他設定</h2>
+        <Toggle label="加入收藏" checked={draft.favorite} change={favorite => patch({favorite})}/>
+        <Toggle label="營養數值為估算" checked={draft.estimated} change={estimated => patch({estimated})}/>
+      </section>
+      <Warning message={save.error}/>
+    </form>
   </Modal>{confirmation}</>
+}
+
+export function FoodLibrary({date,close,notify,initial,settings,ingest}: Common & {date:string,initial?:Food,ingest:()=>void}) {
+  const all = useLiveQuery(() => db.foodTemplates.toArray(),[],[])
+  const recent = useLiveQuery(() => db.foodEntries.where('date').belowOrEqual(today()).reverse().limit(100).toArray(),[],[])
+  const [filter,setFilter] = useState('')
+  const [tab,setTab] = useState<'全部食物'|'收藏'|'最近食用'>('全部食物')
+  const [draft,setDraft] = useState<Template>()
+  const [fromDetails,setFromDetails] = useState(() => initial ? {...templateDraft(initial),quantity:initial.quantity ?? 1,unit:initial.unit || '份'} : undefined)
+  const [selected,setSelected] = useState<{food:Food,basis:Template|Food}>()
+  const [menu,setMenu] = useState<string>()
+  const [status,setStatus] = useState('')
+  useEffect(() => {
+    if (!status) return
+    const timer = window.setTimeout(() => setStatus(''),1600)
+    return () => window.clearTimeout(timer)
+  },[status])
+  const {confirm,confirmation} = useConfirmation()
+  const [problem,setProblem] = useState('')
+  useEffect(() => {
+    if (!menu) return
+    const outside = (event:PointerEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest('[data-food-menu]')) setMenu(undefined)
+    }
+    const escape = (event:KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      document.querySelector<HTMLButtonElement>('[data-food-menu] button[aria-expanded="true"]')?.focus()
+      setMenu(undefined)
+    }
+    document.addEventListener('pointerdown',outside)
+    document.addEventListener('keydown',escape)
+    return () => {document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape)}
+  },[menu])
+  const query = filter.trim().toLowerCase()
+  const templates = all.filter(item => (tab !== '收藏' || item.favorite) && item.food.toLowerCase().includes(query))
+  const rows = tab === '最近食用' ? recentFoods(recent,query) : templates
+  const select = (basis:Template|Food) => setSelected({basis,food:reuseFood(basis,date)})
+  return <>
+    <Modal title="食物收藏" page close={close}>
+      <div className="stack food-library">
+        <header className="food-page-heading"><div className="between wrap"><h1>食物收藏</h1><GuideButton topic="library" chapter={1}/></div></header>
+        <section className="library-controls stack">
+          <Field label="搜尋食物"><input type="search" value={filter} onChange={event => setFilter(event.target.value)}/></Field>
+          <div className="segments">{(['全部食物','收藏','最近食用'] as const).map(mode => <button key={mode} type="button" aria-pressed={tab === mode} onClick={() => {setTab(mode);setMenu(undefined);setStatus('')}}>{mode}</button>)}</div>
+          <button className="button" onClick={() => setDraft({...empty(),id:id(),food:'',quantity:1,unit:'份',source:'包裝營養標示',estimated:false,basis:'portion',favorite:tab === '收藏'})}>新增自訂食物</button>
+        </section>
+        {status && <p className="notice" role="status">{status}</p>}
+        {rows.map(row => {
+          const template = 'basis' in row ? row : undefined
+          return <article className="panel stack library-entry" key={row.id}>
+            <div className="library-entry-header"><div><h2>{row.food}</h2>
+              <small className="muted">{row.quantity != null && <>每 {fmt(row.quantity)} {unitLabel(row.unit)} · </>}{row.source}</small></div>
+              <div className="library-card-controls">
+                <FavoriteStar food={row} match={template ?? matchingFood(all,row)} notify={message => {
+                  if (tab === '收藏' && message === '已取消收藏') setStatus(message)
+                  notify(message)
+                }}/>
+                {template && <div className="library-menu" data-food-menu>
+                  <button type="button" className="icon-button" aria-label="食物操作" aria-expanded={menu === row.id}
+                    onClick={() => setMenu(menu === row.id ? undefined : row.id)}><MoreHorizontal size={21}/></button>
+                  {menu === row.id && <div className="library-menu-options">
+                    <button type="button" className="button plain" onClick={() => {setMenu(undefined);setDraft(template)}}>編輯食物</button>
+                    <button type="button" className="button plain danger" onClick={async () => {
+                      setMenu(undefined);setProblem('')
+                      try {
+                        if (await confirm({title:'刪除食物',message:'刪除「' + row.food + '」？已儲存的飲食紀錄會保留。',accept:'確認刪除',danger:true})) {
+                          await db.foodTemplates.delete(row.id)
+                          notify('已刪除食物')
+                        }
+                      } catch (error) {setProblem(errorText(error))}
+                    }}>刪除食物</button>
+                  </div>}
+                </div>}
+              </div>
+            </div>
+            <FoodPreviewMetrics food={row}/>
+            <button type="button" className="button primary food-full-action" onClick={() => select(row)}>使用</button>
+          </article>
+        })}
+        {!rows.length && <Empty icon={tab === '收藏' ? <Bookmark size={20}/> : <Utensils size={20}/>}
+          title={query ? '沒有符合搜尋的食物' : tab === '收藏' ? '尚未加入收藏' : tab === '最近食用' ? '尚無最近食用紀錄' : '尚無食物'}>
+          {query && <button className="button plain" onClick={() => setFilter('')}>清除搜尋</button>}
+        </Empty>}
+        <Warning message={problem}/>
+      </div>
+    </Modal>
+    {(draft || fromDetails) && <TemplateEditor initial={(draft ?? fromDetails)!}
+      existing={!!draft && all.some(row => row.id === draft.id)} close={() => {setDraft(undefined);setFromDetails(undefined)}} notify={notify}/>}
+    {selected && <FoodEditor key={selected.food.id} initial={selected.food} libraryBasis={selected.basis} settings={settings} close={() => setSelected(undefined)} notify={notify} ingest={ingest}/>}
+    {confirmation}
+  </>
 }

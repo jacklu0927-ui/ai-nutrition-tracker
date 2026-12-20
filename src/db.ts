@@ -1,6 +1,7 @@
 import Dexie, { type Table } from 'dexie'
 import { z } from 'zod'
 import { aiBodyRecordSchema } from './ai-body'
+import { goalHistory,mergeGoalHistory } from './nutrition-goals'
 import {
   activityRow, bodyInput, bodyKeys, bodySchema, dbPhotoSchema, defaults, possibleFoodImportDuplicate, foodSchema, id, appleKeys, labSchema,
   mealGroupSchema, mealPlacementSchema, now, rangeSchema, readJson, sampleSchema, settingsSchema, stamp, states, supportedHealthSample, statusSchema, templateSchema, nutritionRow,
@@ -62,9 +63,22 @@ export class NutritionDB extends Dexie {
         row.addedSugar ??= null
       })
     })
+    this.on('ready', () => this.transaction('rw',this.userSettings,async () => {
+      const settings = await this.userSettings.get('settings')
+      if (settings) {
+        const migrated = withGoalHistory(settings)
+        if (migrated !== settings) await this.userSettings.put(migrated)
+      }
+    }), true)
   }
 }
 export const db = new NutritionDB()
+
+function withGoalHistory(settings:Settings):Settings {
+  if (settings.goalHistory) return settings
+  const history = goalHistory(settings)
+  return history.length ? {...settings,goalHistory:history} : settings
+}
 
 export async function setDailyCompleted(date: string, completed: boolean) {
   const status = statusSchema.parse({date, completed})
@@ -341,7 +355,8 @@ export async function createBackup(includePhotos: boolean, database = db) {
   const data: Record<string, unknown[]> = {}
   await database.transaction('r', database.tables, async () => {
     for (const key of Object.keys(schemas)) {
-      data[key] = key === 'photos' && !includePhotos ? [] : await database.table(key).toArray()
+      data[key] = key === 'photos' && !includePhotos ? [] : key === 'userSettings'
+        ? (await database.userSettings.toArray()).map(withGoalHistory) : await database.table(key).toArray()
     }
   })
   if (includePhotos) {
@@ -368,7 +383,17 @@ export async function createBackup(includePhotos: boolean, database = db) {
   return json
 }
 export function inspectBackup(raw: string) {
-  return backupSchema.parse(readJson(raw, MAX_BACKUP))
+  const backup = backupSchema.parse(readJson(raw, MAX_BACKUP))
+  backup.data.userSettings = backup.data.userSettings.map(withGoalHistory)
+  const settings = backup.data.userSettings[0]
+  if (settings?.goalsSince) {
+    const latest = [...goalHistory(settings)].sort((a,b) => b.date.localeCompare(a.date))[0]
+    if (!latest || latest.date !== settings.goalsSince || latest.plan !== settings.plan ||
+      latest.addedSugar !== settings.addedSugar || JSON.stringify(latest.goals) !== JSON.stringify(settings.goals)) {
+      throw Error('備份的目前營養目標與歷史不一致')
+    }
+  }
+  return backup
 }
 export async function restoreBackup(raw: string, mode: 'merge' | 'replace', database = db) {
   const { data } = inspectBackup(raw)
@@ -404,6 +429,7 @@ export async function restoreBackup(raw: string, mode: 'merge' | 'replace', data
         const pk = 'id' in row ? row.id : row.date
         const present = await table.get(pk)
         if (!present) await table.add(row)
+        else if (key === 'userSettings') await database.userSettings.put(mergeGoalHistory(settingsSchema.parse(present),settingsSchema.parse(row)))
       }
     }
   })

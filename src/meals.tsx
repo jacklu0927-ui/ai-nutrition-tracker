@@ -1,3 +1,4 @@
+import { beginReloadOperation, useReloadDraft } from './reload-guard'
 import { useState } from 'react'
 import { deleteMealGroup, deleteWithPhoto, detachMealFoods, groupFoods, updateMealGroup } from './db'
 import { errorText, fmt, fmtAmount, unitLabel, type Food, type MealPlacement, type Settings } from './domain'
@@ -8,6 +9,7 @@ import { Field, LocalDateField, Modal, Warning, useConfirmation, useSubmit, type
 export function MergeFoods({foods,close,done}: {foods:Food[]; close:()=>void; done:(id:string)=>void}) {
   const [selected,setSelected] = useState<string[]>([])
   const [name,setName] = useState('')
+  useReloadDraft(name.length > 0 || selected.length > 0)
   const eligible = foods.filter(food => !food.mealGroup)
   const first = eligible.find(food => food.id === selected[0])
   const submit = useSubmit(async () => done(await groupFoods(selected,name)))
@@ -33,6 +35,7 @@ export function MealDetails({foods,settings,close,add,open,notify}: {
   const first = foods[0]
   const group = first.mealGroup!
   const [draft,setDraft] = useState<MealPlacement>()
+  useReloadDraft(!!draft && (draft.name !== group.name || draft.date !== first.date || draft.time !== group.time || draft.meal !== first.meal))
   const [apple,setApple] = useState(false)
   const {confirm,confirmation} = useConfirmation()
   const [pending,setPending] = useState<Food>()
@@ -40,9 +43,10 @@ export function MealDetails({foods,settings,close,add,open,notify}: {
   const [problem,setProblem] = useState('')
   const run = async (operation:()=>Promise<void>) => {
     if (busy) return
+    const done = beginReloadOperation()
     setBusy(true);setProblem('')
     try {await operation()} catch (error) {setProblem(errorText(error))}
-    finally {setBusy(false)}
+    finally {done();setBusy(false)}
   }
   const save = useSubmit(async () => {
     if (!draft) return

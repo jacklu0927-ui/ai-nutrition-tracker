@@ -330,6 +330,7 @@ it('完整備份還原各資料表，舊版備份補齊相容欄位並保留匯�
     delete legacy.data.foodEntries[0].exportConfirmedAt
     delete legacy.data.foodEntries[0].trans_fat
     delete legacy.data.userSettings[0].addedSugar
+    delete legacy.data.userSettings[0].goalHistory
     await restoreBackup(JSON.stringify(legacy),'replace',db)
     expect(await db.foodEntries.get(food.id)).toMatchObject({exportState:states[3],exportedBefore:true,trans_fat:null})
     expect(await db.userSettings.get('settings')).toMatchObject({addedSugar:null,goals:{calories:2000}})
@@ -366,7 +367,7 @@ it.each([1,2])('v%i 到 v3 migration 保留飲食、照片、收藏、健康、�
   } finally {legacy.close()}
   await db.open()
   expect(await db.foodEntries.get(row.id)).toEqual({...old,externalId:version === 1 ? null : 'original-id',exportedBefore:true,trans_fat:null})
-  expect(await db.userSettings.get('settings')).toEqual({...settings,addedSugar:null,goals:{...goals,trans_fat:null}})
+  expect(await db.userSettings.get('settings')).toEqual({...settings,goalHistory:[{date:settings.goalsSince,savedAt:null,plan:settings.plan,goals:{...settings.goals,trans_fat:null},addedSugar:null}],addedSugar:null,goals:{...goals,trans_fat:null}})
   expect(await db.foodTemplates.get('favorite')).toEqual({...template,trans_fat:null})
   expect(await db.bodyMeasurements.get('body')).toEqual(body)
   expect(await db.dailyStatuses.get(date)).toEqual(status)
@@ -380,4 +381,96 @@ it('uses Taipei measurement dates to identify backfilled records', async () => {
   const {isBackfilledMeasurement,bodySchema} = await import('../src/domain')
   const body = bodySchema.parse({id:'example',date:'2026-12-14',recordedAt:'2026-12-14T17:00:00Z',notes:'',calculatedBMI:false,calculatedRatio:false})
   expect(isBackfilledMeasurement(body)).toBe(true)
+})
+
+it('保存台灣日期的完整目標快照，並以正式無目標模式中止前一組目標', async () => {
+  const {activeGoal,confirmGoals,goalHistory} = await import('../src/nutrition-goals')
+  const initial = {...defaults,plan:'自訂' as const,goalsSince:'2026-12-19',goals:{...empty(),calories:2100}}
+  const save = (settings:typeof initial,calories:number,at:string) =>
+    confirmGoals(settings,{...settings,goals:{...settings.goals,calories}},at) as typeof initial
+  const intermediate = save(initial,1950,'2026-12-21T16:00:00Z')
+  const final = save(save(intermediate,1900,'2026-12-22T03:00:00Z'),1800,'2026-12-24T16:00:00Z')
+  expect(goalHistory(final).map(row => [row.date,row.goals.calories])).toEqual([['2026-12-19',2100],['2026-12-22',1900],['2026-12-25',1800]])
+  expect(['18','19','21','22','24','25'].map(day => activeGoal(final,'calories','2026-12-'+day,'2026-12-25'))).toEqual([null,2100,2100,1900,1900,1800])
+  const stopped = confirmGoals(final,{...final,plan:'單純飲食紀錄'},'2026-12-25T16:01:00Z')
+  expect(activeGoal(stopped,'calories','2026-12-26')).toBeNull()
+  expect(activeGoal(stopped,'calories','2026-12-25')).toBe(1800)
+})
+
+it('舊版設定重開只遷移一次，完整與輕量備份保留歷史且無效備份不覆蓋', async () => {
+  const legacy = {...defaults,plan:'自訂' as const,goalsSince:'2026-12-19',goals:{...empty(),calories:2100}}
+  await db.userSettings.put(legacy)
+  for (let i = 0; i < 2; i++) {
+    db.close()
+    await db.open()
+    expect((await db.userSettings.get('settings'))?.goalHistory).toMatchObject([{date:'2026-12-19',savedAt:null,goals:{calories:2100}}])
+  }
+  const {confirmGoals} = await import('../src/nutrition-goals')
+  const current = confirmGoals(legacy,{...legacy,goals:{...legacy.goals,calories:1900}},'2026-12-22T03:00:00Z')
+  await db.userSettings.put(current)
+  const incoming = confirmGoals(current,{...current,goals:{...current.goals,calories:1800}},'2026-12-22T04:00:00Z')
+  const backup = JSON.parse(await createBackup(true,db))
+  backup.data.userSettings = [incoming]
+  await restoreBackup(JSON.stringify(backup),'merge',db)
+  const merged = {...incoming,goalHistory:[...(incoming.goalHistory ?? [])].reverse()}
+  expect(await db.userSettings.get('settings')).toMatchObject(merged)
+  const light = await createBackup(false,db)
+  expect(inspectBackup(light).data.userSettings[0]?.goalHistory).toEqual(merged.goalHistory)
+  await restoreBackup(light,'replace',db)
+  backup.data.userSettings[0].goalHistory.push(incoming.goalHistory?.[0])
+  await expect(restoreBackup(JSON.stringify(backup),'replace',db)).rejects.toThrow()
+  expect(await db.userSettings.get('settings')).toMatchObject(merged)
+})
+
+it('收藏使用正式食物資料，並行操作、備份及取消保留同一筆食物', async () => {
+  const {reuseFood,setFoodFavorite} = await import('../src/food-library-data')
+  const row = {...newFood('2026-12-16','早餐'),food:'茶飲',quantity:1,unit:'杯',calories:0,protein:null,time:'09:30',notes:'當次備註',advice:'本次建議',photoId:'photo'}
+  await db.foodEntries.put(row)
+  await Promise.all([setFoodFavorite(row,undefined,true,db),setFoodFavorite(row,undefined,true,db)])
+  const [template] = await db.foodTemplates.toArray()
+  expect(await db.foodTemplates.count()).toBe(1)
+  expect(template).toMatchObject({favorite:true,calories:0,protein:null,quantity:1,unit:'杯'})
+  expect(template).not.toHaveProperty('date')
+  const draft = reuseFood(row,'2026-12-15')
+  expect(draft).toMatchObject({date:'2026-12-15',time:null,meal:'',photoId:null,notes:'',advice:'',exportedBefore:false})
+  expect(draft.id).not.toBe(row.id)
+  const raw = await createBackup(false,db)
+  await setFoodFavorite({...template,quantity:2,calories:30},template.id,true,db)
+  expect(await db.foodTemplates.count()).toBe(2)
+  expect(await db.foodTemplates.get(template.id)).toEqual(template)
+  await setFoodFavorite(template,template.id,false,db)
+  expect(await db.foodTemplates.get(template.id)).toMatchObject({favorite:false})
+  await restoreBackup(raw,'replace',db)
+  expect(await db.foodTemplates.get(template.id)).toEqual(template)
+  expect(await db.foodEntries.get(row.id)).toEqual({...row,photoId:null})
+  await expect(setFoodFavorite({...row,quantity:null},undefined,true,db)).rejects.toThrow()
+})
+
+it('最近食用以實際日期排序且不混合同名配方，使用固定基準換算', async () => {
+  const {recentFoods,recalculatePortion} = await import('../src/food-library-data')
+  const base = {...newFood('2026-12-16'),food:'鮪魚飯糰',quantity:1,unit:'個',calories:270.123456,protein:10,carbs:40,fat:8,sodium:0}
+  const other = {...newFood('2026-12-15'),...base,id:'other',date:'2026-12-15',fat:5}
+  expect(recentFoods([{...base,id:'old',date:'2026-12-14'},other,base],'鮪魚').map(row => row.id)).toEqual([base.id,'other'])
+  for (const factor of [2,0.5,1]) {
+    expect(recalculatePortion(base,factor,'個')).toMatchObject({calories:270.123456*factor,protein:10*factor,carbs:40*factor,fat:8*factor,sodium:0,fiber:null})
+  }
+  expect(recalculatePortion(base,300,'g')).toBeUndefined()
+  expect(recalculatePortion({...base,quantity:0},2,'個')).toBeUndefined()
+  expect(recalculatePortion({...base,unit:'公克',quantity:500},1,'公斤')).toMatchObject({protein:20})
+})
+
+it('R27 匯出逐日正式營養目標、同日最新快照及僅紀錄模式', async () => {
+  const {activeGoal,confirmGoals,dailyGoalReference} = await import('../src/nutrition-goals')
+  const first = confirmGoals(defaults,{...defaults,plan:'自訂',goals:{...empty(),calories:2100,sugar:40},addedSugar:0},'2026-12-20T16:00:00Z')
+  const second = confirmGoals(first,{...first,goals:{...first.goals,calories:1900}},'2026-12-22T03:00:00Z')
+  const final = confirmGoals(second,{...second,goals:{...second.goals,calories:1800}},'2026-12-22T04:00:00Z')
+  const stopped = confirmGoals(final,{...final,plan:'單純飲食紀錄'},'2026-12-24T16:00:00Z')
+  const reference = (day:string) => dailyGoalReference(stopped,day,'2026-12-26')
+  expect(reference('2026-12-20')).toBeNull()
+  expect(reference('2026-12-21')).toMatchObject({mode:'自訂',effective_from:'2026-12-21',targets:{calories:2100,sugar:40,fiber:null},added_sugar_g:0})
+  expect(reference('2026-12-24')).toMatchObject({effective_from:'2026-12-22',targets:{calories:1800}})
+  expect(reference('2026-12-25')).toEqual({mode:'單純飲食紀錄',effective_from:'2026-12-25',targets:null,added_sugar_g:null})
+  for (const day of ['2026-12-20','2026-12-21','2026-12-22','2026-12-24','2026-12-25']) {
+    expect(reference(day)?.targets?.calories ?? null).toBe(activeGoal(stopped,'calories',day,'2026-12-26'))
+  }
 })

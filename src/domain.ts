@@ -176,7 +176,9 @@ export function total(rows: Partial<Nutrition>[]): Nutrition {
 }
 export function scale(nutrition: Nutrition, from: number, to: number): Nutrition {
   if (!Number.isFinite(from) || !Number.isFinite(to) || from <= 0 || to <= 0) throw Error('份量必須大於零')
-  return Object.fromEntries(keys.map(k => [k, nutrition[k] == null ? null : Math.round(nutrition[k] * (to / from) * 10000) / 10000])) as Nutrition
+  const ratio = to / from
+  if (ratio === 1) return Object.fromEntries(keys.map(key => [key,nutrition[key]])) as Nutrition
+  return Object.fromEntries(keys.map(key => [key,nutrition[key] == null ? null : nutrition[key] * ratio])) as Nutrition
 }
 export function applePayload(food: Food, sampleTime = food.time) {
   const time = validTime.safeParse(sampleTime)
@@ -223,13 +225,19 @@ export const mealDefaults = ['早餐', '早午餐', '午餐', '晚餐', '宵夜'
 export const mealSchema = z.object({ name: label, hidden: z.boolean() })
 export const goalBodyKeys = ['height_cm','weight_kg','body_fat_percent','bmi','bmr_kcal','lean_mass_kg'] as const
 export type GoalBodyKey = typeof goalBodyKeys[number]
+const goalPlan = z.enum(['自訂', '單純飲食紀錄', '維持體重', '溫和減脂', '增肌'])
+const goalSnapshot = z.object({
+  date:validDate, savedAt:stamp.nullable(), plan:goalPlan,
+  goals:z.object(Object.fromEntries(keys.map(key => [key,value])) as Record<Nutrient,typeof value>), addedSugar:value,
+}).refine(row => row.savedAt == null || localParts(new Date(row.savedAt)).date === row.date,'目標儲存時間與生效日期不一致')
 export const settingsSchema = z.object({
   id: z.literal('settings'), theme: z.enum(['system', 'light', 'dark']), meals: z.array(mealSchema).min(1).max(30)
     .refine(m => new Set(m.map(x => x.name)).size === m.length && m.some(x => !x.hidden), '餐別不可重複，且至少保留一種可用餐別'),
   writeShortcut: label, readShortcut: label, goals: nutrition, age: value, sex: z.enum(['未設定', '男', '女']),
   height: value, weight: value, factor: z.number().min(1).max(3), bmr: value, tdee: value,
   bodyOverrides: z.partialRecord(z.enum(goalBodyKeys),value).optional(),
-  plan: z.enum(['自訂', '單純飲食紀錄', '維持體重', '溫和減脂', '增肌']), goalsSince: validDate.optional(), addedSugar: value.default(null), notes: text, backupDays: z.number().int().min(1).max(365),
+  plan: goalPlan, goalsSince: validDate.optional(), addedSugar: value.default(null), notes: text, backupDays: z.number().int().min(1).max(365),
+  goalHistory:z.array(goalSnapshot).refine(rows => new Set(rows.map(row => row.date)).size === rows.length,'營養目標生效日期重複').optional(),
   backupAt: stamp.nullable(),
 })
 export type Settings = z.infer<typeof settingsSchema>

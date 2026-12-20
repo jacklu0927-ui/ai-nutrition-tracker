@@ -1,3 +1,4 @@
+import { GuideButton } from './guide'
 import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Activity, ChevronRight } from 'lucide-react'
@@ -9,10 +10,11 @@ import { appleKeys, nutrientColor, displayUnit, bodyKeys, bodyLabels, daysIn, fm
 import {activeGoal} from "./nutrition-goals"
 import { db, selectDaily } from './db'
 import { Empty, Field, Modal, Notice, RangePicker, type RangePreset } from './ui'
-import { HealthSparkline } from './health-sparkline'
 import { bodyMeasurementIndex,type BodyKey } from './body-changes'
 import { BMIReading,BMIScale,BodyChange } from './body-change-view'
 import { trendAxis } from './trend-axis'
+import { AnalysisExport } from './analysis-export'
+import type { Notify } from './ui'
 
 type Metric = Nutrient | typeof bodyKeys[number]
 type Category = 'nutrition'|'body'
@@ -43,12 +45,11 @@ function byDay<T extends {date:string}>(records:readonly T[]) {
   }
   return groups
 }
-export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Settings,calendarToday:string}) {
+export function Trends({foods,settings,calendarToday,exportOpen,closeExport,notify}: {foods:Food[],settings:Settings,calendarToday:string,exportOpen:boolean,closeExport:()=>void,notify:Notify}) {
   const [preset,setPreset] = useState<RangePreset>(7)
   const [customRange,setCustomRange] = useState<Range>(recent(7,calendarToday))
   const [category,setCategory] = useState<Category>('nutrition')
   const [nutritionSource,setNutritionSource] = useState<'local'|'apple'>('local')
-  const [chosenMetric,setMetric] = useState<Metric>('calories')
   const [completed,setCompleted] = useState(false)
   const [source,setSource] = useState('')
   const [detailMetric,setDetailMetric] = useState<Metric>()
@@ -65,7 +66,7 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
   }), [])
   const bodyComparisons = useMemo(() => bodyMeasurementIndex(rows?.body ?? []),[rows?.body])
   const metrics: readonly Metric[] = mode === 'body' ? bodyKeys : mode === 'apple' ? appleKeys : keys
-  const requestedMetric = detailMetric ?? chosenMetric
+  const requestedMetric = detailMetric ?? (category === 'body' ? 'weight_kg' : 'calories')
   const metric = metrics.includes(requestedMetric) ? requestedMetric : metrics[0]
   const metricColor = metricTone(metric)
   const reading = (value:number|null,average = false) => displayReading(metric,value,average)
@@ -115,12 +116,17 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
   const adoptedSources = [...new Set(data?.filter(row => row.value != null && row.detail).map(row => row.detail))]
   const sources = [...new Set(rows?.apple?.map(r => r.source) ?? [])]
   function changeCategory(value:Category) {
-    setCategory(value);setSource('');setMetric(value === 'body' ? 'weight_kg' : 'calories')
+    setCategory(value);setSource('')
   }
   const latest = mode === 'body' && data ? bodyComparisons.latest(metric as BodyKey,range.end,range.start) : undefined
-  const hasGoal = data?.some(row => row.goal != null)
+  const goalCount = data?.filter(row => row.goal != null).length ?? 0
+  const hasGoal = goalCount > 0
+  const singleGoal = goalCount === 1
   const chartValues = [...values,...(data?.flatMap(row => row.goal == null ? [] : [row.goal]) ?? [])]
   const axis = values.length ? trendAxis(mode === 'body' ? Math.min(...chartValues) : 0,Math.max(...chartValues),metric) : undefined
+  const sameYear = range.start.slice(0,4) === range.end.slice(0,4)
+  const unit = metricUnit(metric)
+  const unitHeading = unit ? '（' + unit + '）' : ''
   const barMetric = metric === 'calories'
   const dates = <RangePicker range={range} change={detailMetric ? setDetailCustom : setCustomRange} selection={{preset:activePreset,today:calendarToday,change:next => {
     const changeCustom = detailMetric ? setDetailCustom : setCustomRange
@@ -141,8 +147,8 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
       setDetailCustom(customRange)
       setDetailMetric(key)
     }}>
-      <span><strong>{display[key]}</strong><small>{(mode === 'body' ? '期間平均 ' : '每日平均 ') + displayReading(key,average,true)}</small></span>
-      <HealthSparkline points={points.slice(-30)}/><ChevronRight size={17}/>
+      <span><strong>{display[key]}</strong><small>{mode === 'body' ? '期間平均' : '每日平均'}</small></span>
+      <strong className="trend-metric-value">{displayReading(key,average,true)}</strong><ChevronRight size={17}/>
     </button>
   })
   const analysis = <section className="panel stack trend-analysis" style={{'--metric-tone':metricColor,borderTopColor:metricColor} as CSSProperties}>
@@ -177,20 +183,28 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
               </Bar> :
                 mode === 'body' ? <Line dataKey="value" stroke={metricColor} strokeWidth={2} dot={{r:3}} connectNulls isAnimationActive={false}/> :
                 <Area type="linear" dataKey="value" stroke={metricColor} fill="url(#chart-fill)" strokeWidth={2} connectNulls={false} dot={values.length < 33} isAnimationActive={false}/>}
-              {hasGoal && <Line dataKey="goal" name="當日目標" stroke="var(--ring-ink)" strokeDasharray="4 4" dot={{r:3}} connectNulls={false} isAnimationActive={false}/>}
+              {hasGoal && <Line dataKey="goal" name="當日目標" stroke="var(--ring-ink)" strokeDasharray="4 4" dot={singleGoal ? {r:6,fill:'var(--ring-ink)',stroke:'var(--panel)',strokeWidth:2,strokeDasharray:'none'} : {r:3}} activeDot={singleGoal ? {r:8} : undefined} connectNulls={false} isAnimationActive={false}/>}
             </ComposedChart></ResponsiveContainer>
           </div>
-          {hasGoal && <small className="muted trend-goal-key">虛線標示當日有效目標</small>}
+          {hasGoal && <small className="muted trend-goal-key">{singleGoal ? '圓點標示當日有效目標' : '虛線標示當日有效目標'}</small>}
           {mode === 'body' && <small className="muted">縱軸依本期測量範圍調整，請依刻度比較。</small>}
-          <details key={(detailMetric ?? 'main') + range.start + range.end} open={detailMetric && data.length <= 7 ? true : undefined}><summary>查看逐日數值</summary>
-            <div className="table-wrap"><table><thead><tr><th>日期</th><th>數值</th>{hasGoal && <th>當日目標</th>}<th>來源與完整性</th></tr></thead><tbody>{(mode === 'body' ? valid : data).map(r => <tr key={r.date}><td>{r.date}</td><td>{reading(r.value)}</td>{hasGoal && <td>{r.goal == null ? '—' : reading(r.goal)}</td>}<td>{[r.detail,r.quality].filter(Boolean).join(' · ') || '—'}</td></tr>)}</tbody></table></div>
+          <details key={(detailMetric ?? 'main') + range.start + range.end}><summary>查看逐日數值</summary>
+            <table className="trend-daily-table">
+              <thead><tr><th scope="col">日期</th><th scope="col">實際數值{unitHeading && <small>{unitHeading}</small>}</th>{category === 'nutrition' && <th scope="col">當日目標{unitHeading && <small>{unitHeading}</small>}</th>}</tr></thead>
+              <tbody>{(mode === 'body' ? valid : data).map(r => <tr key={r.date}>
+                <td><time dateTime={r.date} aria-label={r.date}>{sameYear ? shortDate(r.date) : r.date.replaceAll('-','/')}</time></td>
+                <td>{fmt(r.value,metric)}{r.quality && <small className="muted" title={r.quality}>{r.value == null ? '未填' : r.quality.startsWith('已知') ? '已知小計' : '完整性未確認'}</small>}</td>
+                {category === 'nutrition' && <td>{fmt(r.goal,metric)}</td>}
+              </tr>)}</tbody>
+            </table>
           </details>
         </> : <Empty icon={<Activity size={23}/>} title="此期間沒有可繪製的資料"/>}
       </section>
   return <div className="analysis-page stack">
-    <header className="analysis-heading"><h1>趨勢分析</h1>
+    <header className="analysis-heading"><div className="between wrap"><h1>趨勢分析</h1><div className="button-row"><GuideButton topic="trends"/><a className="button" href="#trends/export">匯出供 AI 分析</a></div></div>
       {!detailMetric && dateLabel}
     </header>
+      {exportOpen && <AnalysisExport initialRange={range} close={closeExport} settings={settings} notify={notify}/>}
       <section className="stack trend-controls">{!detailMetric && dates}
         <div className="segments category-segments" aria-label="分析類別">{categories.map(([key,label]) =>
           <button key={key} aria-pressed={category === key} onClick={() => changeCategory(key)}>{label}</button>)}</div>
@@ -203,8 +217,7 @@ export function Trends({foods,settings,calendarToday}: {foods:Food[],settings:Se
         {mode === 'apple' && <Field label="指定健康來源"><select value={source} onChange={e => setSource(e.target.value)}><option value="">採用可用的最佳快照</option>{sources.map(s => <option key={s}>{s}</option>)}</select></Field>}
         <button className="button primary" onClick={() => setFilterOpen(false)}>查看趨勢</button></div></Modal>}
       </section>
-      {detailMetric ? <Modal title={display[metric] + '詳細趨勢'} page close={() => setDetailMetric(undefined)}
-        action={<button className="button" onClick={() => {setMetric(detailMetric);setDetailMetric(undefined)}}>設為主圖</button>}>
+      {detailMetric ? <Modal title={display[metric] + '詳細趨勢'} page close={() => setDetailMetric(undefined)}>
         <div className="stack metric-detail"><header><h1>{display[metric]}趨勢</h1>{dateLabel}</header><div className="trend-controls">{dates}</div>{analysis}</div>
       </Modal> : analysis}
       <section className="stack trend-metrics"><h2>{mode === 'body' ? '其他身體指標' : '其他營養指標'}</h2>

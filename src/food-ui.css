@@ -66,14 +66,15 @@
 .import-item-heading h3 {font-size:1.1rem}
 .import-item .food-disclosure summary,.import-item > details > summary {padding-block:9px;min-height:44px}
 .import-item > details {border-top:1px solid var(--line)}
-.library-entry {gap:var(--space-2)}
-.library-entry h2 {overflow-wrap:anywhere}
-.library-entry .food-preview-metrics {grid-template-columns:repeat(3,minmax(0,1fr))}
-.library-entry .food-preview-metrics > div:first-child {grid-column:1/-1;display:flex;align-items:baseline;gap:var(--space-2)}
-.library-entry .food-preview-metrics > div:first-child strong {font-size:1.5rem}
-.library-entry-actions {display:grid;grid-template-columns:minmax(100px,1fr) minmax(0,1fr);gap:var(--space-3);align-items:start}
-.library-entry-actions > .button {align-self:start}
-.library-controls .segments {flex:1;justify-content:space-around}
+.library-entry {gap:var(--space-2);padding:var(--space-3)}
+.library-entry h2 {font-size:1.125rem;line-height:1.3;overflow-wrap:anywhere}
+.library-entry .food-preview-metrics {grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-1)}
+.library-entry .food-preview-metrics > div {padding:0 0 0 5px;border-radius:0;border-inline-start-width:2px;background:none}
+.library-entry .food-preview-metrics dt {line-height:1.35}
+.library-entry .food-preview-metrics dd {line-height:1.3;overflow-wrap:anywhere}
+.library-entry .food-preview-metrics dd strong {font-size:1.0625rem}
+.library-controls .segments {display:grid;width:100%;grid-template-columns:repeat(3,minmax(0,1fr))}
+.library-controls .segments button {justify-content:center;min-width:0;min-height:44px;padding-inline:4px}
 .food-date-input {display:flex;align-items:center;position:relative;min-height:44px;padding-inline:var(--space-2);border-radius:var(--radius-sm);background:var(--soft);font-size:.96rem;font-weight:550;font-variant-numeric:tabular-nums}
 .food-date-input input {position:absolute;inset:0;opacity:0;min-height:44px;width:100%;cursor:pointer}
 .food-date-input input::-webkit-calendar-picker-indicator {position:absolute;inset:0;width:auto;height:auto;cursor:pointer}
@@ -131,3 +132,26 @@
 .meal-detail .meal-member > .button {justify-self:start;align-self:start}
 .meal-detail .meal-member p {overflow-wrap:anywhere}
 .meal-summary-row .food-meta small {white-space:normal}
+.food-page-bar-inner[data-editor-actions] {grid-template-columns:auto minmax(0,1fr) auto auto}
+.food-page-bar-inner[data-editor-actions] > button:last-child {grid-column:4}
+.editor-star,.library-card-controls {position:relative;display:flex;align-items:center;gap:4px}
+.food-star {color:var(--accent-strong)}
+.food-star[aria-pressed=true] {color:var(--ring-ink)}
+.food-star-error {position:absolute;top:100%;right:0;z-index:5;width:min(240px,70vw);padding:8px;background:var(--panel);color:var(--danger);border:1px solid var(--line);border-radius:var(--radius-control)}
+.library-entry-header {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:var(--space-2)}
+.library-entry-header small {display:block;line-height:1.35;overflow-wrap:anywhere}
+.library-menu {position:relative}
+.library-menu-options {position:absolute;z-index:5;inset-block-start:100%;inset-inline-end:0;display:grid;min-width:9rem;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius-control);box-shadow:0 6px 16px #0002}
+.library-menu-options button {justify-content:flex-start;white-space:nowrap}
+.food-star-feedback {position:absolute;top:100%;right:0;z-index:4;padding:5px 8px;border-radius:var(--radius-control);white-space:nowrap;background:var(--forest-deep);color:var(--on-forest);font-size:.8rem;pointer-events:none}
+.apple-write > summary {display:grid;grid-template-columns:minmax(0,1fr) auto 16px;gap:8px;align-items:center;min-height:44px;list-style:none;cursor:pointer}
+.apple-write > summary::-webkit-details-marker {display:none}
+.apple-write > summary .pill {max-width:100%;white-space:normal}
+.apple-write[open] > summary svg,.weekly-summary[aria-expanded=true] > svg {transform:rotate(180deg)}
+.apple-write-body {padding:var(--space-2) var(--space-3) var(--space-3)}
+.weekly-day {border-top:1px solid var(--line);border-radius:var(--radius-sm)}
+.weekly-day[data-today] {background:var(--selected)}
+.weekly-summary {display:grid;grid-template-columns:minmax(0,1fr) auto 16px;gap:8px;align-items:center;width:100%;min-height:52px;text-align:start;padding:6px 8px;border:0;background:none;color:var(--text)}
+.weekly-summary small {display:block;color:var(--muted);font-size:.78rem}
+.weekly-energy {text-align:end}
+.weekly-content:not([hidden]) {padding:0 8px 8px}
