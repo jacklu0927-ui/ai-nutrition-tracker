@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react'
+import { useEffect, useRef, useState, useId, type ReactNode, type FormEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { CalendarDays, ChevronLeft, ChevronRight, ClipboardPaste, FileJson, ImagePlus, X } from 'lucide-react'
+import { CalendarDays, ChevronLeft, ChevronRight, ClipboardPaste, FileJson, ImagePlus, Trash2, X } from 'lucide-react'
 import { beginReloadOperation } from './reload-guard'
 import { db, photoBlob } from './db'
 import { errorText, keys, names, num, recent, shift, today, displayUnit, nutrientColor, technicalDetails, type Nutrition, type Range } from './domain'
@@ -148,16 +148,37 @@ export function RangePicker({range, change, forExport = false, selection}: {
     </div>}
   </div>
 }
-export function JsonInput({value, change, error, run, placeholder}: {value:string, change:(s:string)=>void, error:Notify, run?:()=>void, placeholder?:string}) {
+export function JsonClearButton({disabled, onClick}: {disabled?:boolean;onClick:()=>void}) {
+  return <button type="button" className="button json-clear" disabled={disabled} onClick={onClick}>
+    <Trash2 size={17} aria-hidden="true"/>清空
+  </button>
+}
+export function JsonInput({value, change, error, run, placeholder, clear, hasIssue = false}: {value:string, change:(s:string)=>void, error:Notify, run?:()=>void, placeholder?:string, clear?:()=>void, hasIssue?:boolean}) {
+  const id = useId()
+  const generation = useRef(0)
+  useEffect(() => () => {generation.current++},[])
+  const reset = () => {generation.current++; if (clear) clear(); else change('')}
   return <>
     <div className="button-row">
-      <button type="button" className="button" onClick={async () => {try { change(await clipboardRead()) } catch (e) { error(errorText(e)) }}}><ClipboardPaste size={16}/>讀取剪貼簿</button>
+      <button type="button" className="button primary json-read" onClick={async () => {
+        const token = ++generation.current
+        try {const text = await clipboardRead(); if (token === generation.current) change(text)}
+        catch (e) {if (token === generation.current) error(errorText(e))}
+      }}><ClipboardPaste size={16}/>讀取剪貼簿</button>
       <label className="button file-control"><FileJson size={16}/>選擇 JSON 檔案<input aria-label="選擇 JSON 檔案" type="file" accept=".json,application/json" onChange={async e => {
         const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''
-        if (file) try { change(await readFile(file)) } catch (e) { error(errorText(e)) }
+        if (!file) return
+        const token = ++generation.current
+        try {const text = await readFile(file); if (token === generation.current) change(text)}
+        catch (e) {if (token === generation.current) error(errorText(e))}
       }}/></label>
     </div>
-    <Field label="貼上 JSON"><textarea rows={8} spellCheck={false} className="code" value={value} onChange={e => change(e.target.value)} placeholder={placeholder ?? '{ … }'}/></Field>
+    <div className="json-field">
+      <div className="json-field-heading"><label htmlFor={id}>貼上 JSON</label>
+        <JsonClearButton disabled={!value && !hasIssue} onClick={reset}/>
+      </div>
+      <textarea id={id} rows={8} spellCheck={false} className="code" value={value} onChange={e => {generation.current++;change(e.target.value)}} placeholder={placeholder ?? '{ … }'}/>
+    </div>
     {run && <button type="button" className="button primary" disabled={placeholder != null && !value.trim()} onClick={run}>預覽匯入</button>}
   </>
 }

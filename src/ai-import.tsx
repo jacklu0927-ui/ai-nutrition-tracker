@@ -25,6 +25,7 @@ export function AIImportInput<T>({raw,setRaw,parse,accept,prompt,instruction}:{
   const [copyStatus,setCopyStatus] = useState<'success'|'failure'>()
   const validate = () => {
     setPending(false)
+    setProblem('')
     if (!raw.trim()) return
     try {accept(parse(raw))} catch (error) {setProblem(errorText(error))}
   }
@@ -35,25 +36,26 @@ export function AIImportInput<T>({raw,setRaw,parse,accept,prompt,instruction}:{
     return () => window.clearTimeout(timer)
   },[pending,raw])
   return <>
-    <section className="panel stack ai-import-prompt">
-      <h2>取得 AI 指令</h2><p>{instruction}</p>
-      <button className="button primary" type="button" onClick={async () => {
+    <section className="panel stack import-input">
+      <h2>貼上分析結果</h2>
+      <JsonInput hasIssue={!!problem || pending} clear={() => {setPending(false);setRaw('');setProblem('')}} value={raw} change={value => {setRaw(value);setProblem('');setPending(true)}} error={setProblem}
+        run={validate} placeholder="在此貼上 AI 產生的 JSON"/>
+      {pending && <small role="status">正在驗證資料</small>}
+      <Warning message={problem}/>
+    </section>
+    <details className="panel ai-import-prompt"><summary>取得 AI 指令</summary><div className="stack">
+      <p>{instruction}</p>
+      <button className="button" type="button" onClick={async () => {
         const content = prompt()
         setPromptText(content)
         try {await clipboardWrite(content);setCopyStatus('success')} catch {setCopyStatus('failure')}
       }}>複製 AI 指令</button>
+      <small className="muted">複製將覆蓋目前剪貼簿內容</small>
       {copyStatus === 'success' && <small role="status">已複製 AI 指令</small>}
       {copyStatus === 'failure' && <Warning message="剪貼簿暫不可用。請展開完整指令，手動選取及複製。"/>}
       <details className="food-disclosure"><summary>查看完整指令</summary>
         <Field label="可手動複製的提示詞"><textarea className="code" readOnly value={promptText} rows={8}/></Field>
       </details>
-    </section>
-    <section className="panel stack import-input">
-      <h2>貼上分析結果</h2>
-      <JsonInput value={raw} change={value => {setRaw(value);setProblem('');setPending(true)}} error={setProblem}
-        run={validate} placeholder="在此貼上 AI 產生的 JSON"/>
-      {pending && <small role="status">正在驗證資料</small>}
-      <Warning message={problem}/>
-    </section>
+    </div></details>
   </>
 }

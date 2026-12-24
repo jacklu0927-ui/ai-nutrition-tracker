@@ -9,7 +9,7 @@ import {
   names, previewHealthImport, shift, shortcut, today, now, isBackfilledMeasurement, total, displayUnit, type Body, type Food, type Settings,
 } from './domain'
 import { db, importHealth, selectDaily } from './db'
-import { DateSwitch, Empty, Field, JsonInput, LocalDateField, Modal, Notice, NumberField, Warning, useConfirmation, useSubmit, type Notify } from './ui'
+import { JsonClearButton, DateSwitch, Empty, Field, JsonInput, LocalDateField, Modal, Notice, NumberField, Warning, useConfirmation, useSubmit, type Notify } from './ui'
 import { bodyMeasurementIndex,effectiveBody } from './body-changes'
 import { BMIReading,BodyChange,BodyMeasurementSources } from './body-change-view'
 
@@ -156,7 +156,7 @@ function HealthJSON({close,onResult}: {close:()=>void,onResult:(value:HealthImpo
     <div className="stack">
       <ol className="import-steps" aria-label="匯入進度">{['匯入資料','確認內容','完成儲存'].map((label,index) =>
         <li key={label} aria-current={phase === index ? 'step' : undefined}>{label}</li>)}</ol>
-      {!preview ? <section className="panel stack"><p>使用健康查詢捷徑輸出的 JSON。</p><JsonInput value={raw} change={v => {setRaw(v);setProblem('')}} error={setProblem} run={() => {
+      {!preview ? <section className="panel stack"><p>使用健康查詢捷徑輸出的 JSON。</p><JsonInput hasIssue={!!problem} clear={() => {setRaw('');setProblem('');setParsed(undefined)}} value={raw} change={v => {setRaw(v);setProblem('')}} error={setProblem} run={() => {
         try {setParsed(previewHealthImport(raw));setProblem('')} catch (e) {setProblem(errorText(e))}
       }}/></section> : <>
         <section className="panel stack health-preview-title"><div><h2>匯入預覽</h2><p>查詢期間 {preview.range.start} 至 {preview.range.end}</p></div>
@@ -172,7 +172,7 @@ function HealthJSON({close,onResult}: {close:()=>void,onResult:(value:HealthImpo
           {!count && <Warning message="目前沒有可匯入的有效資料。"/>}
           <HealthImportDetails parsed={parsed} possible={possible} json={preview}/>
         </section>}
-        <div className="button-row import-save health-import-save"><button className="button" disabled={submit.busy} onClick={() => setParsed(undefined)}>返回 JSON</button><button className="button primary" disabled={submit.busy || !count} onClick={() => void submit.submit()}>確認匯入健康資料</button></div>
+        <div className="button-row import-save health-import-save"><button className="button" disabled={submit.busy} onClick={() => setParsed(undefined)}>返回 JSON</button><JsonClearButton disabled={submit.busy} onClick={() => {setParsed(undefined);setRaw('');setProblem('')}}/><button className="button primary" disabled={submit.busy || !count} onClick={() => void submit.submit()}>確認匯入健康資料</button></div>
       </>}
       <Warning message={problem || submit.error}/>
     </div>

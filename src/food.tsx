@@ -12,7 +12,7 @@ import { db, deleteWithPhoto, photoBlob, recordExport, saveFoodBatch, saveWithPh
 import { foodPrompt } from './food-prompt'
 import { AIImportInput,AIImportLayout } from './ai-import'
 import { clipboardWrite } from './files'
-import { Empty, Field, Modal, Notice, NumberField, NutrientFields, PhotoField, Toggle, Warning, useConfirmation, useSubmit, type Notify } from './ui'
+import { JsonClearButton, Empty, Field, Modal, Notice, NumberField, NutrientFields, PhotoField, Toggle, Warning, useConfirmation, useSubmit, type Notify } from './ui'
 import { FoodNutrition } from './nutrition-view'
 import { foodBasisKey, matchingFood, recentFoods, recalculatePortion, reuseFood, setFoodFavorite, templateDraft } from './food-library-data'
 
@@ -169,6 +169,7 @@ export function FoodImport({settings, close, notify}:Common) {
         <div className="import-review between wrap">
           <div><h2>預覽 {fmt(rows.length,'count')} 筆飲食</h2>{duplicateCount > 0 && !allow && <p className="muted">{fmt(duplicateCount,'count')} 筆待確認重複</p>}</div>
           <button type="button" className="button" onClick={() => {setRows([]);setAllow(false)}}>返回 JSON</button>
+          <JsonClearButton disabled={submit.busy} onClick={() => {setRows([]);setRaw('');setAllow(false)}}/>
         </div>
         {(rows.length > 1 || rows[0].mealGroup) && <section className="panel stack" aria-label="餐點儲存方式">
           <div className="segments">

@@ -155,3 +155,39 @@
 .weekly-summary small {display:block;color:var(--muted);font-size:.78rem}
 .weekly-energy {text-align:end}
 .weekly-content:not([hidden]) {padding:0 8px 8px}
+
+.json-field {display:grid;gap:var(--space-1);min-width:0}
+.json-field-heading {display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);font-weight:650}
+.json-clear {min-width:44px;min-height:44px}
+.json-read.button.primary {background:var(--forest-deep);color:var(--on-forest);border-color:var(--forest-deep)}
+.ai-import-prompt > summary {min-height:44px;display:list-item;align-content:center;font-weight:700;cursor:pointer}
+.ai-import-prompt > .stack {padding-top:var(--space-2)}
+.ai-import-prompt > .stack > .button {justify-self:start}
+
+/* Import controls use theme surfaces in both palettes. */
+:is(.import-input, .ai-import-prompt, .health-import-actions, .panel) .button.file-control,
+.ai-import-prompt > .stack > .button {
+  background:var(--panel);color:var(--text);border:1px solid var(--muted);
+}
+:is(.import-input, .ai-import-prompt, .health-import-actions, .panel) .button.file-control:hover:not(:disabled),
+.ai-import-prompt > .stack > .button:hover {
+  background:var(--soft);color:var(--text);border-color:var(--accent-strong);
+}
+:is(.file-control, .json-clear, .ai-import-prompt .button) svg {color:inherit}
+.json-field textarea {font-size:1rem}
+@media (max-width:699px) {.json-field textarea {font-size:max(16px,1rem)}}
+
+
+/* JSON clear action */
+.button.json-clear {
+  min-width:44px;min-height:44px;padding:8px 12px;gap:6px;
+  background:transparent;color:var(--accent-strong);border:1px solid var(--accent-soft);
+  border-radius:var(--radius-control);align-items:center;
+}
+.button.json-clear svg {flex:none;color:inherit}
+.button.json-clear:hover:not(:disabled) {
+  background:var(--rose);color:var(--danger);border-color:var(--alert);
+}
+.button.json-clear:disabled {
+  opacity:1;background:transparent;color:var(--subtle);border-color:var(--line);
+}

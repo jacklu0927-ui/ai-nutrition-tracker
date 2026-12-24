@@ -7,6 +7,14 @@ type ReleaseNote = {
 // Add new releases at the top and keep the published entries below them.
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    version: '2.3.4',
+    date: '2026-12-25',
+    changes: [
+      'JSON 匯入支援一鍵清空輸入及預覽。',
+      'AI 匯入優先顯示貼上區，並收合 AI 指令及改善剪貼簿操作。',
+    ],
+  },
+  {
     version: '2.3.3',
     date: '2026-12-20',
     changes: [

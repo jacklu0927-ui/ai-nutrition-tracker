@@ -4,7 +4,7 @@ import { AIImportInput,AIImportLayout } from './ai-import'
 import { aiBodyPrompt,previewBodyImport,type BodyImportDraft } from './ai-body'
 import { importAIBody } from './db'
 import { bodyKeys,bodyLabels,fmt,validDate } from './domain'
-import { Field,LocalDateField,NumberField,Notice,Warning,useSubmit,type Notify } from './ui'
+import { JsonClearButton, Field,LocalDateField,NumberField,Notice,Warning,useSubmit,type Notify } from './ui'
 
 export function AIBodyImport({close,notify}:{close:()=>void;notify:Notify}) {
   const [raw,setRaw] = useState('')
@@ -23,6 +23,7 @@ export function AIBodyImport({close,notify}:{close:()=>void;notify:Notify}) {
       instruction="將指令與體脂計截圖、測量報告或文字傳給相容 AI。"/> : <form className="stack" onSubmit={submit.submit}>
       <div className="import-review between wrap"><h2>預覽 {fmt(rows.length,'count')} 筆測量</h2>
         <button type="button" className="button" disabled={submit.busy} onClick={() => setRows([])}>返回 JSON</button>
+        <JsonClearButton disabled={submit.busy} onClick={() => {setRows([]);setRaw('')}}/>
       </div>
       {rows.map((row,index) => {
         const change = (patch:Partial<BodyImportDraft>) => setRows(previous => previous.map((item,i) => i === index ? {...item,...patch} : item))
